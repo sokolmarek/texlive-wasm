@@ -158,6 +158,8 @@ async function createWorkerEngine(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let last: ReturnType<typeof setTimeout> | undefined;
     let stopped: string | null = null;
+    // Previews have a channel of their own, so one can arrive after the result.
+    let wanted = true;
     // An engine with restore points hears the request between two commands and can
     // be used again. The others are deaf inside callMain, and so is TeX in a macro
     // that never ends: there the only way is to kill the worker.
@@ -181,7 +183,7 @@ async function createWorkerEngine(
     }
     try {
       const preview =
-        onPreview && Comlink.proxy((p: Preview) => void (stopped === null && onPreview(p)));
+        onPreview && Comlink.proxy((p: Preview) => void (wanted && !stopped && onPreview(p)));
       const result = await Promise.race([api.run(runOptions, preview), killed]);
       // Asked to stop, but it was done first. The caller does not wait for it any more.
       if (stopped) throw new Error(`Engine ${id}: ${stopped}`);
@@ -190,6 +192,7 @@ async function createWorkerEngine(
       if (stopped && ready) throw new Error(`Engine ${id}: ${stopped}`);
       throw err;
     } finally {
+      wanted = false;
       clearTimeout(timer);
       clearTimeout(last);
       last = undefined;
