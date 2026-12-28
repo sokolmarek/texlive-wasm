@@ -62,12 +62,14 @@ async function page(archives) {
   const starting = performance.now();
   const tex = await create();
   check('starts', tex.isReady(), `${Math.round(performance.now() - starting)} ms`);
-  const files = new Map(
-    (await (await fetch('/document')).json()).map(([path, base64]) => {
-      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-      return [path, path.endsWith('.tex') ? text(bytes) : bytes];
-    }),
-  );
+  const load = async (chapters) =>
+    new Map(
+      (await (await fetch(`/document/${chapters}`)).json()).map(([path, base64]) => {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        return [path, path.endsWith('.tex') ? text(bytes) : bytes];
+      }),
+    );
+  const files = await load(9);
   let last;
   for (let pass = 1; pass <= 4; pass++) {
     last = await timed(() => tex.run({ args, files: list(files), lazyFetch: false }));
@@ -149,6 +151,27 @@ async function page(archives) {
   );
   check('until it is added', added.exitCode === 0, `${added.ms} ms`);
 
+  const long = await load(60);
+  const first = await timed(() => tex.run({ args, files: list(long), lazyFetch: false }));
+  const early = [...long.keys()].find((path) => /ch05/.test(path));
+  long.set(early, long.get(early).replace(/(?<=[a-z] )[a-z]{4,}/, 'something'));
+  const seen = [];
+  const started = performance.now();
+  const onPreview = ({ pdf, pages }) =>
+    seen.push({
+      pages,
+      whole: /%%EOF\s*$/.test(text(pdf)),
+      ms: Math.round(performance.now() - started),
+    });
+  const shown = await timed(() =>
+    tex.run({ args, files: list(long), lazyFetch: false, onPreview }),
+  );
+  check(
+    'the edited page comes before the document',
+    first.exitCode === 0 && seen.length === 1 && seen[0].whole && seen[0].ms < shown.ms / 2,
+    `${JSON.stringify(seen)} of ${shown.ms} ms`,
+  );
+
   const stuck = await timed(() =>
     tex.run({ args, files: one('\\def\\x{\\x}\\x'), lazyFetch: false, timeoutMs: 500 }),
   );
@@ -202,8 +225,8 @@ const server = createServer((request, response) => {
     response.end(bytes);
   };
   if (path === '/') return send(html, TYPES.html);
-  if (path === '/document') {
-    const document = [...thesis(9)].map(([name, content]) => [
+  if (path.startsWith('/document/')) {
+    const document = [...thesis(Number(path.slice(10)))].map(([name, content]) => [
       name,
       Buffer.from(content).toString('base64'),
     ]);

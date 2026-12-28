@@ -140,6 +140,56 @@ describe('a session', () => {
     );
   });
 
+  describe('previews', () => {
+    const text = 'A document of some length, in which only one word is different. '.repeat(3);
+    const edited = `${text.slice(0, 95)}changed${text.slice(95)}`;
+    const previews = async (options: SessionOptions, page?: number, spoil?: () => void) => {
+      const { engine, session } = start({ previewMs: 0, ...options });
+      await pdf(session, files(text));
+      if (spoil) engine._texlive_finish = spoil;
+      const seen: { text: string; pages: number; at: number }[] = [];
+      let position = 0;
+      engine.onCommand = (p) => (position = p);
+      const result = await session.run({
+        args: ['main.tex'],
+        files: files(edited),
+        preview: {
+          show: ({ pdf: bytes, pages }) =>
+            seen.push({ text: new TextDecoder().decode(bytes), pages, at: position }),
+          ...(page !== undefined ? { page } : {}),
+        },
+      });
+      const whole = await pdf(start().session, files(edited));
+      expect(new TextDecoder().decode(result.outputs.get('main.pdf'))).toBe(whole.pdf);
+      expect(result.stdout).toBe(whole.stdout);
+      return seen;
+    };
+
+    it('shows the page with the edit once, long before the end', async () => {
+      const seen = await previews({});
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.text).toMatch(/^A document.*changed.*<early end>$/);
+      expect(seen[0]!.pages).toBeGreaterThan(edited.indexOf('changed') / 10);
+      expect(seen[0]!.at).toBeLessThan(130);
+    });
+
+    it('waits for the page that somebody looks at', async () => {
+      const [only] = await previews({}, 16);
+      expect(only!.pages).toBe(17);
+    });
+
+    it('does without when the whole document is about as fast', async () => {
+      expect(await previews({ previewMs: 60_000 })).toEqual([]);
+    });
+
+    it('does no harm when the early end fails', async () => {
+      const fail = () => {
+        throw new Error('no such font');
+      };
+      expect(await previews({}, 1, fail)).toEqual([]);
+    });
+  });
+
   it('recognizes an engine that was built without restore points', () => {
     const engine: object = createRestoreEngine();
     expect(canResume(engine)).toBe(true);

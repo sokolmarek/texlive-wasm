@@ -3,11 +3,15 @@
  * a run from the start gives: PDF, log, aux files, SyncTeX.
  *
  *   npx tsx bench/resume-check.ts <engine folder> <tar,tar,…> [--doc thesis9] [--edits 20] [--seed 1]
+ *
+ * --doc is the name of a made up document, or a folder with a main.tex.
  */
+import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { slides, thesis } from './documents.mjs';
+import { documentOf } from './documents.mjs';
 import { ARGS, loadEngine, loadTree } from './engine';
 import type { SessionResult } from '../src/core/session';
+import type { Preview } from '../src/core/types';
 
 const {
   values: opt,
@@ -21,6 +25,8 @@ const {
     gap: { type: 'string', default: '50' },
     mb: { type: 'string', default: '160' },
     quiet: { type: 'boolean', default: false },
+    /** Folder for the previews, each with the PDF file of the whole run. */
+    previews: { type: 'string' },
     /** Edits that stay close to each other, as when somebody types. */
     typing: { type: 'boolean', default: false },
   },
@@ -33,12 +39,8 @@ const random = (n: number) => (
 const encode = (s: string) => new TextEncoder().encode(s);
 const decode = (b: Uint8Array) => Buffer.from(b).toString('latin1');
 
-const [, kind, size] = /^([a-z]+)(\d+)$/.exec(opt.doc!)!;
 const sources = new Map<string, Uint8Array>();
-const made =
-  kind === 'slides' ? slides(+size!) : thesis(+size!, kind === 'micro' ? { microtype: true } : {});
-for (const [p, c] of made as Map<string, string | Uint8Array>)
-  sources.set(p, typeof c === 'string' ? encode(c) : c);
+for (const [p, c] of documentOf(opt.doc!)) sources.set(p, typeof c === 'string' ? encode(c) : c);
 
 const start = await loadEngine(folder!, loadTree(archives!.split(',')));
 const resuming = await start({ gapMs: +opt.gap!, maxBytes: +opt.mb! * 1048576 });
@@ -111,7 +113,15 @@ for (let i = 0; i <= +opt.edits!; i++) {
       clearTimeout(stop);
       if (cut) cancelled++;
     }
-    const [a, ta] = await timed(() => resuming.run({ args, files }));
+    const previews: (Preview & { ms: number })[] = [];
+    const began = performance.now();
+    const preview = {
+      show: (p: Preview) => void previews.push({ ...p, ms: performance.now() - began }),
+      ...(random(2) ? { page: random(60) } : {}),
+    };
+    const [a, ta] = await timed(() =>
+      resuming.run({ args, files, ...(opt.previews ? { preview } : {}) }),
+    );
     const [b, tb] = await timed(() => plain.run({ args, files }));
     const wrong = compare(a, b);
     if (wrong.length) bad++;
@@ -119,6 +129,13 @@ for (let i = 0; i <= +opt.edits!; i++) {
       console.log(
         `${String(i).padStart(3)}.${pass} ${ta.toFixed(0).padStart(5)} ms of ${tb.toFixed(0).padStart(5)}, reused ${(100 * a.reused).toFixed(0).padStart(3)} %, ${(resuming.size / 1048576).toFixed(0)} MB  ${what} ${wrong.length ? `DIFFERENT: ${wrong.join('; ')}` : ''}`,
       );
+    for (const [n, p] of previews.entries()) {
+      const name = `${opt.previews}/${i}.${pass}`;
+      writeFileSync(`${name}-${n}-${p.pages}.pdf`, p.pdf);
+      writeFileSync(`${name}.pdf`, b.outputs.get('main.pdf')!);
+      if (!opt.quiet)
+        console.log(`        preview of ${p.pages} pages after ${p.ms.toFixed(0)} ms`);
+    }
     const changed = [...b.outputs].filter(([p]) => AUX.test(p));
     for (const [p, x] of changed) carry.set(p, x);
     if (!changed.length) break;

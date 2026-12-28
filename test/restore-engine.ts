@@ -2,7 +2,7 @@
  * An engine with restore points in a few lines: it copies the letters of
  * main.tex to main.pdf, one command per letter, and keeps everything it knows in
  * its memory, as the real one does. `\` reads other.tex, `!` ends with exit code 1,
- * `*` prints without end.
+ * `*` prints without end. A page has ten letters.
  */
 import type { SessionModule } from '../src/core/session';
 
@@ -119,6 +119,8 @@ export function createRestoreEngine(print: (line: string) => void = () => {}): R
     _texlive_resume: () => {
       go();
     },
+    _texlive_finish: () => put('<early end>'),
+    _texlive_pages: () => Math.floor(words[STATE / 4 + 1]! / 10),
     _texlive_hash_buffer: () => HASHES,
     _texlive_hash_pages: (start, count) => {
       for (let i = 0; i < count; i++) {

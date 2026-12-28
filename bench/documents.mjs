@@ -3,6 +3,8 @@
  * and look like what people write: running text with formulas, tables, pictures,
  * citations and references, not one feature repeated.
  */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 function random(seed) {
@@ -165,4 +167,20 @@ export function slides(count) {
     `\\documentclass{beamer}\\usetheme{Madrid}\\usepackage{tikz}\n\\title{Slides}\\author{Nobody}\n\\begin{document}\n\\frame{\\titlepage}\n${frames.join('\n')}\n\\end{document}\n`,
   );
   return files;
+}
+
+/** `thesis9`, `micro9` or `slides20` by name, or the files of a folder. */
+export function documentOf(name) {
+  const [, kind, size] = /^(thesis|micro|slides)(\d+)$/.exec(name) ?? [];
+  if (kind === 'slides') return slides(+size);
+  if (kind) return thesis(+size, { microtype: kind === 'micro' });
+  const files = readdirSync(name, { recursive: true, withFileTypes: true }).filter((e) =>
+    e.isFile(),
+  );
+  return new Map(
+    files.map((e) => {
+      const path = join(e.parentPath, e.name);
+      return [path.slice(name.replace(/\/$/, '').length + 1), new Uint8Array(readFileSync(path))];
+    }),
+  );
 }

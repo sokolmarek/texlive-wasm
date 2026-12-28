@@ -18,6 +18,7 @@ import {
   type Seen,
 } from './file-store';
 import { MemoryHistory, type MemoryAccess, type MemoryPoint } from './memory-history';
+import type { Preview } from './types';
 
 interface SessionFS {
   mkdir(path: string): void;
@@ -38,6 +39,9 @@ export interface SessionModule extends MemoryAccess {
   _texlive_mount(path: number): number;
   _texlive_touch(path: number): number;
   _texlive_resume(): void;
+  /** Closes the PDF file early. Absent in the first engines with restore points. */
+  _texlive_finish?(): void;
+  _texlive_pages?(): number;
   texliveLazyBackend?: unknown;
   texliveCheckpoint?: (stack: number) => number;
   texliveSizeMatters?: (yes: number) => void;
@@ -63,6 +67,8 @@ export interface SessionOptions {
   maxBytes?: number;
   /** Aim at one restore point per this many milliseconds. */
   gapMs?: number;
+  /** A preview has to come this many milliseconds before the whole document. */
+  previewMs?: number;
 }
 
 export interface SessionRun {
@@ -72,6 +78,13 @@ export interface SessionRun {
   cwd?: string;
   /** Stops an engine that has written this many bytes. */
   maxOutput?: number;
+  preview?: PreviewOptions;
+}
+
+export interface PreviewOptions {
+  show: (preview: Preview) => void;
+  /** The page somebody looks at. A preview without it would be of no use. */
+  page?: number;
 }
 
 export interface SessionResult {
@@ -91,6 +104,8 @@ const MAX_POINTS = 64;
 const PAUSE_MS = 100;
 /** Thrown through the engine to stop it. Its state stays in the memory. */
 const PAUSE = Symbol('pause');
+/** The same, to look at the pages that are done. */
+const LOOK = Symbol('look');
 /** Commands of TeX between two looks at the clock, a fraction of a millisecond. */
 const POLL = 200;
 /** How close before an edit a point is wanted, in bytes: about a paragraph. */
@@ -133,13 +148,21 @@ export class Session {
   private readonly ids = new Map<string, number>();
   private inputs: ReadonlyMap<string, Uint8Array> = new Map();
   /** Where files differ from the last run, by file. The next edit is likely there too. */
-  private readonly edits = new Map<number, number>();
+  private readonly edits = new Map<number, { at: number; close: boolean }>();
+  private edited = false;
   private began = 0;
   private nextAt = 0;
   private maxOutput = Infinity;
   private pauseAt = 0;
   private pausedAt = 0;
   private cancelled = false;
+  private preview: PreviewOptions | null = null;
+  /** The document has to have more pages than this for the next preview. */
+  private previewAfter = Infinity;
+  /** And has to be this far, in milliseconds of work. */
+  private previewFrom = 0;
+  /** Milliseconds of work in the last run that came to its end. */
+  private length = 0;
 
   constructor(
     private readonly module: SessionModule,
@@ -163,6 +186,10 @@ export class Session {
     };
     module.texliveCheckpoint = (stack) => this.offer(stack);
     module.texliveSizeMatters = (yes) => void (files.sizeMatters = yes !== 0);
+  }
+
+  private get previewMs(): number {
+    return this.options.previewMs ?? 1000;
   }
 
   /** Stops the run at its next pause. What it did until then is not lost. */
@@ -192,6 +219,7 @@ export class Session {
     files,
     cwd = '/project',
     maxOutput = Infinity,
+    preview,
   }: SessionRun): Promise<SessionResult> {
     if (!this.base) throw new Error('texlive-wasm: mount() comes before run()');
     const { module: m } = this;
@@ -206,14 +234,13 @@ export class Session {
         if (at < 0) continue;
         const id = this.ids.get(path)!;
         changes.set(id, { at, sameLength: before.length === bytes.length });
-        this.edits.set(id, at);
+        this.edits.set(id, { at, close: false });
       }
       for (const point of this.points) {
         if (![...changes].every(([id, c]) => holds(point.files.seen.get(id), c))) break;
         from = point;
       }
     }
-    const total = this.points.at(-1)?.at ?? 0;
     this.points = from === this.base ? [] : this.points.slice(0, this.points.indexOf(from) + 1);
     this.memory.keepOnly([this.base, ...this.points].map((p) => p.memory));
     this.memory.putBack(from.memory);
@@ -243,6 +270,12 @@ export class Session {
     // The first point follows at once: it saves loading the format and the file index.
     this.nextAt = from === this.base ? 0 : performance.now() + (this.options.gapMs ?? 50);
     this.cancelled = false;
+    this.preview = (m._texlive_finish && m._texlive_pages && preview) || null;
+    // After an edit the page with it is wanted. Without one nothing was shown yet,
+    // so whatever there is after a moment is welcome, and more of it later.
+    this.edited = this.edits.size > 0;
+    this.previewAfter = this.edited ? Infinity : Math.max(1, preview?.page ?? 1);
+    this.previewFrom = this.edited ? 0 : this.previewMs;
     let exitCode: number | null = null;
     while (exitCode === null) {
       this.pauseAt = performance.now() + PAUSE_MS;
@@ -262,6 +295,10 @@ export class Session {
             throw new CancelledError('the run was cancelled');
           }
           start = goOn;
+        } else if (err === LOOK) {
+          m.stackRestore(this.pausedAt);
+          this.look();
+          start = goOn;
         } else {
           // The engine may have stopped anywhere. The next run starts from the beginning.
           this.key = '';
@@ -271,12 +308,13 @@ export class Session {
     }
     const outputs = new Map<string, Uint8Array>();
     this.collect('', outputs);
+    this.length = performance.now() - this.began;
     return {
       exitCode,
       stdout: this.stdout,
       stderr: this.stderr,
       outputs,
-      reused: from.at && Math.min(1, from.at / Math.max(total, performance.now() - this.began)),
+      reused: from.at / this.length,
     };
   }
 
@@ -288,7 +326,12 @@ export class Session {
       this.pausedAt = stack;
       throw PAUSE;
     }
-    if (maxBytes === 0 || (before < this.nextAt && !this.closeToAnEdit())) return POLL;
+    const close = this.closeToAnEdit();
+    if (this.preview && this.canLook(before - this.began)) {
+      this.pausedAt = stack;
+      throw LOOK;
+    }
+    if (maxBytes === 0 || (before < this.nextAt && !close)) return POLL;
     this.points.push(this.copy(before - this.began, stack));
     if (this.points.length > MAX_POINTS || this.memory.size > maxBytes) this.thinOut();
     const cost = performance.now() - before;
@@ -300,13 +343,56 @@ export class Session {
 
   /** Once per edit, shortly before the engine reads what changed. */
   private closeToAnEdit(): boolean {
-    for (const [file, at] of this.edits) {
+    for (const [file, edit] of this.edits) {
       const upTo = this.files.seenUpTo(file);
-      if (upTo === null || upTo < at - CLOSE) continue;
-      this.edits.delete(file);
-      if (upTo <= at) return true;
+      if (upTo === null || upTo < edit.at - CLOSE) continue;
+      const first = !edit.close;
+      edit.close = true;
+      if (upTo > edit.at) {
+        this.edits.delete(file);
+        if (this.preview && this.previewAfter === Infinity) {
+          // It is on the page that is being filled now, or runs over to the next.
+          const pages = this.module._texlive_pages!();
+          this.previewAfter = Math.max(pages + 1, this.preview.page ?? 1);
+        }
+      } else if (first) return true;
     }
     return false;
+  }
+
+  private canLook(at: number): boolean {
+    if (at < this.previewFrom || this.module._texlive_pages!() <= this.previewAfter) return false;
+    if (this.length === 0 || this.length - at > this.previewMs) return true;
+    this.preview = null;
+    return false;
+  }
+
+  /** Has the PDF file finished as it is, hands it over and takes it all back. */
+  private look(): void {
+    const { module: m } = this;
+    const { show } = this.preview!;
+    const before = performance.now();
+    const at = before - this.began;
+    const pages = m._texlive_pages!();
+    const point = this.copy(at, this.pausedAt);
+    this.points.push(point);
+    try {
+      m._texlive_finish!();
+      const made = new Map<string, Uint8Array>();
+      this.collect('', made);
+      for (const [path, pdf] of made) if (path.endsWith('.pdf')) show({ pdf, pages });
+    } catch {
+      // Whatever is wrong with the document, the run itself will say so.
+    }
+    this.memory.putBack(point.memory);
+    this.files.putBack(point.files);
+    [this.stdout, this.stderr] = point.out;
+    m.stackRestore(point.stack);
+    this.began += performance.now() - before;
+    // After an edit one is enough: what follows is on other pages.
+    if (this.edited) this.preview = null;
+    this.previewAfter = pages;
+    this.previewFrom = 2 * at;
   }
 
   private copy(at: number, stack: number): Point {

@@ -12,6 +12,7 @@ import type {
   EngineHandle,
   EngineId,
   FileInput,
+  Preview,
   RunOptions,
   RunResult,
   VfsBackend,
@@ -149,8 +150,9 @@ async function createWorkerEngine(
 
   const doRun = async (options: RunOptions): Promise<RunResult> => {
     if (!ready) throw new Error(`Engine ${id} has been disposed`);
-    // An AbortSignal is not structured-cloneable — it stays on this side.
-    const { signal, ...runOptions } = options;
+    // Neither an AbortSignal nor a function is structured-cloneable — they stay on
+    // this side.
+    const { signal, onPreview, ...runOptions } = options;
     if (signal?.aborted) throw new Error(`Engine ${id}: run aborted before it started`);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -178,7 +180,9 @@ async function createWorkerEngine(
       );
     }
     try {
-      const result = await Promise.race([api.run(runOptions), killed]);
+      const preview =
+        onPreview && Comlink.proxy((p: Preview) => void (stopped === null && onPreview(p)));
+      const result = await Promise.race([api.run(runOptions, preview), killed]);
       // Asked to stop, but it was done first. The caller does not wait for it any more.
       if (stopped) throw new Error(`Engine ${id}: ${stopped}`);
       return result;

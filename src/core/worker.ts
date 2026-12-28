@@ -23,7 +23,15 @@
  */
 
 import * as Comlink from 'comlink';
-import type { EngineConfig, EngineId, FileInput, RunOptions, RunResult, VfsBackend } from './types';
+import type {
+  EngineConfig,
+  EngineId,
+  FileInput,
+  Preview,
+  RunOptions,
+  RunResult,
+  VfsBackend,
+} from './types';
 import { createBundleFs } from '../vfs/bundlefs';
 import { loadManifest } from './manifest';
 import { buildLsR } from './lsr';
@@ -69,9 +77,12 @@ export interface WorkerInitOptions {
   bundleFromManifest?: boolean;
 }
 
+/** A function on the other side of the RPC boundary. */
+export type PreviewCallback = ((preview: Preview) => void) & Partial<Comlink.ProxyMethods>;
+
 export interface WorkerApi {
   init(opts: WorkerInitOptions, host?: BackendHost & Comlink.ProxyMarked): Promise<void>;
-  run(opts: RunOptions): Promise<RunResult>;
+  run(opts: RunOptions, onPreview?: PreviewCallback): Promise<RunResult>;
   /** Asks the current run to stop. False when this engine cannot, or none runs. */
   cancel(): Promise<boolean>;
   /** Adds files to the TeX tree, by their path in it. */
@@ -560,17 +571,18 @@ class WorkerImpl implements WorkerApi {
     );
   }
 
-  async run(opts: RunOptions): Promise<RunResult> {
+  async run(opts: RunOptions, onPreview?: PreviewCallback): Promise<RunResult> {
     this.running = true;
     this.stopped = false;
     try {
-      return await this.compile(opts);
+      return await this.compile(opts, onPreview);
     } finally {
+      onPreview?.[Comlink.releaseProxy]?.();
       this.running = false;
     }
   }
 
-  private async compile(opts: RunOptions): Promise<RunResult> {
+  private async compile(opts: RunOptions, onPreview?: PreviewCallback): Promise<RunResult> {
     if (!this.engineId || !this.config || !this.glueFactory) {
       throw new Error('Worker.init() must be called before run()');
     }
@@ -600,7 +612,7 @@ class WorkerImpl implements WorkerApi {
       const session = await this.ensureSession();
       if (this.stopped) throw new CancelledError('the run was cancelled');
       if (session) {
-        const result = await this.runInSession(session, opts);
+        const result = await this.runInSession(session, opts, onPreview);
         ({ exitCode, outputs, log } = result);
         stdout += result.stdout;
         stderr += result.stderr;
@@ -714,7 +726,7 @@ class WorkerImpl implements WorkerApi {
     return Comlink.transfer(result, [...transferables]);
   }
 
-  private async runInSession(session: Session, opts: RunOptions) {
+  private async runInSession(session: Session, opts: RunOptions, onPreview?: PreviewCallback) {
     const files = new Map<string, Uint8Array>();
     for (const file of opts.files ?? []) {
       const rel = safeRelativePath(file.path);
@@ -732,6 +744,14 @@ class WorkerImpl implements WorkerApi {
         files,
         cwd,
         ...(opts.maxOutputBytes !== undefined ? { maxOutput: opts.maxOutputBytes } : {}),
+        ...(onPreview
+          ? {
+              preview: {
+                show: (p) => void onPreview(Comlink.transfer(p, [p.pdf.buffer as ArrayBuffer])),
+                ...(opts.previewPage !== undefined ? { page: opts.previewPage } : {}),
+              },
+            }
+          : {}),
       });
       const logFile = result.outputs.get(`${this.jobStem(opts.args)}.log`);
       return { ...result, log: logFile ? new TextDecoder().decode(logFile) : '' };

@@ -129,6 +129,24 @@ export interface RunOptions {
    * cheap to consult (local TauriFS reads, warm OPFS cache).
    */
   lazyFetch?: boolean | { maxRetries?: number };
+  /**
+   * Called while pdfLaTeX still works, with the pages that are done: after an edit
+   * once, as soon as the page with the edit is there, otherwise now and then. Only
+   * when the whole document takes a second longer, and only from an engine with
+   * restore points.
+   */
+  onPreview?: (preview: Preview) => void;
+  /** The page somebody looks at. A preview waits until it is there. */
+  previewPage?: number;
+}
+
+/**
+ * A complete PDF file, but only the first pages of the document. What LaTeX writes
+ * at the very end is missing: TikZ keeps its transparency there, for example.
+ */
+export interface Preview {
+  pdf: Uint8Array;
+  pages: number;
 }
 
 export interface RunResult {

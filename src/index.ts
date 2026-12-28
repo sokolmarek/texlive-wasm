@@ -32,6 +32,7 @@ export type {
   RunOptions,
   RunResult,
   FileInput,
+  Preview,
   CompileResult,
   LogEntry,
   VfsBackend,
