@@ -1,35 +1,20 @@
-# TL fork patches
+# Patches to TeX Live
 
-Mobile-targeted patches applied on top of the upstream `texlive-source` tag.
+Changes to the upstream `texlive-source` tag that cannot be made from outside.
+The `source` target of `engine/Makefile` applies them, on every build.
 
-## What we patch
+| Patch                            | What it does                                                                                                                                                                                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `01-pdftex-restore-points.patch` | Restore points in pdfTeX. A change file, `pdftexdir/restore-points.ch`, lets the host take a copy of the running engine between two commands, go on from such a copy (`texlive_go_on`) and close the PDF file early (`texlive_finish`). `scripts/restore-points.c` has the C half, `src/core/session.ts` the host. |
 
-1. **Mobile strip** — remove docs/man pages, Babel hyphenation patterns for
-   languages we don't ship, MetaPost, Metafont (`mf-nowin`), `xindy`, perl
-   support tools.
-2. **Engine portability** — replace `fork(` / `system(` / `popen(` calls in
-   kpathsea and the TeX engines with stubs that fail cleanly (we don't have
-   processes in WASM/WASI).
-3. **`localize-hidden` workaround** — until LLVM #50623 ships, prefix engine
-   entry points with `busymain_<engine>_` and drop the duplicate `main`/global
-   symbol exports.
-4. **WASMFS-friendly path normalization** — small kpathsea tweak so it doesn't
-   double-resolve `/texmf-dist//tex/latex/...` against TEXMF roots.
-5. **SyncTeX always-on** — TL ships SyncTeX disabled by default in some
-   configurations; we force-enable it so our viewer can use it.
+Two more changes are made by scripts, because they are a matter of the build and
+not of the source: `scripts/patch-icu-makefile.sh` (how the ICU data is packed) and
+the copy of `mh-linux` over `mh-unknown` for the host triple of Emscripten.
 
 ## Convention
 
-- One patch per concern. Filename: `NN-short-description.patch` (NN = apply order).
-- Generated with `git format-patch -1`.
-- When the first `.patch` file lands here, wire a `git -C source/texlive-source
-  apply` loop into `engine/Makefile`'s `source` target (not implemented yet —
-  there is nothing to apply).
-
-## Status
-
-No `.patch` files yet. The two source tweaks we currently need are applied
-inline by the Makefile's `source` target instead: `scripts/patch-icu-makefile.sh`
-(ICU data packaging) and the `mh-unknown` → `mh-linux` copy for the
-wasm32-emscripten host triple. Diffs against upstream land here as real patch
-files when we hit further porting issues.
+- One patch per concern, named `NN-short-description.patch`. NN is the order.
+- Made with `git diff` in the source tree, so that `git apply` takes it back too.
+- A change to one of the `.web` programs goes into a change file of its own, which
+  the patch adds and lists in the Makefile. That survives a new TeX Live better
+  than a change to the program.
