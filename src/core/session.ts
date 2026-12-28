@@ -70,7 +70,7 @@ export interface SessionResult {
   exitCode: number;
   stdout: string;
   stderr: string;
-  /** What the run wrote, by relative path. */
+  /** What the run wrote, by relative path, without files that are as they were. */
   outputs: Map<string, Uint8Array>;
   /** The share of the work, 0 to 1, that did not have to be done again. */
   reused: number;
@@ -79,14 +79,33 @@ export interface SessionResult {
 /** A copy may take this share of the time between two of them. */
 const SHARE = 1 / 15;
 const MAX_POINTS = 64;
+/** How often the engine stops for a moment, so that the worker can hear a cancel(). */
+const PAUSE_MS = 100;
+/** Thrown through the engine to stop it. Its state stays in the memory. */
+const PAUSE = Symbol('pause');
 /** Commands of TeX between two looks at the clock, a fraction of a millisecond. */
 const POLL = 200;
 /** How close before an edit a point is wanted, in bytes: about a paragraph. */
 const CLOSE = 3000;
-const NEVER = 0x7fffffff;
 
 export class OutputLimitError extends Error {
   override name = 'EngineOutputLimitError';
+}
+
+export class CancelledError extends Error {
+  override name = 'EngineCancelledError';
+}
+
+/** Lets everything that waits in the event loop happen. */
+function breathe(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(0);
+  });
 }
 
 export class Session {
@@ -107,6 +126,9 @@ export class Session {
   private began = 0;
   private nextAt = 0;
   private maxOutput = Infinity;
+  private pauseAt = 0;
+  private pausedAt = 0;
+  private cancelled = false;
 
   constructor(
     private readonly module: SessionModule,
@@ -132,6 +154,11 @@ export class Session {
     module.texliveSizeMatters = (yes) => void (files.sizeMatters = yes !== 0);
   }
 
+  /** Stops the run at its next pause. What it did until then is not lost. */
+  cancel(): void {
+    this.cancelled = true;
+  }
+
   /** Bytes that the restore points take now. */
   get size(): number {
     return this.memory.size;
@@ -149,7 +176,12 @@ export class Session {
     this.base = this.copy(0, m.stackSave());
   }
 
-  run({ args, files, cwd = '/project', maxOutput = Infinity }: SessionRun): SessionResult {
+  async run({
+    args,
+    files,
+    cwd = '/project',
+    maxOutput = Infinity,
+  }: SessionRun): Promise<SessionResult> {
     if (!this.base) throw new Error('texlive-wasm: mount() comes before run()');
     const { module: m } = this;
     const key = JSON.stringify([args, cwd, [...files.keys()].sort()]);
@@ -172,7 +204,8 @@ export class Session {
     const last = key === this.key ? this.inputs : new Map<string, Uint8Array>();
     this.inputs = files;
 
-    let start: () => number;
+    const goOn = () => (m._texlive_resume(), 0);
+    let start = goOn;
     if (from === this.base) {
       this.key = key;
       this.ids.clear();
@@ -189,7 +222,6 @@ export class Session {
       for (const { files: f } of this.points) {
         for (const [id, seen] of f.seen) seen.bytes = files.get(this.pathOf(id)!)!;
       }
-      start = () => (m._texlive_resume(), 0);
     }
     this.edits.clear();
     for (const [path, bytes] of files) {
@@ -198,18 +230,34 @@ export class Session {
       if (at >= 0) this.edits.set(this.ids.get(path)!, at);
     }
     this.began = performance.now() - from.at;
-    this.nextAt = performance.now() + (this.options.gapMs ?? 50);
-    let exitCode: number;
-    try {
-      exitCode = start();
-    } catch (err) {
-      const status = (err as { status?: unknown } | null)?.status;
-      if (typeof status !== 'number') {
-        // The engine may have stopped anywhere. The next run starts from the beginning.
-        this.key = '';
-        throw err;
+    // The first point follows at once: it saves loading the format and the file index.
+    this.nextAt = from === this.base ? 0 : performance.now() + (this.options.gapMs ?? 50);
+    this.cancelled = false;
+    let exitCode: number | null = null;
+    while (exitCode === null) {
+      this.pauseAt = performance.now() + PAUSE_MS;
+      try {
+        exitCode = start();
+      } catch (err) {
+        const status = (err as { status?: unknown } | null)?.status;
+        if (typeof status === 'number') {
+          exitCode = status;
+        } else if (err === PAUSE) {
+          const paused = performance.now();
+          await breathe();
+          this.began += performance.now() - paused;
+          m.stackRestore(this.pausedAt);
+          if (this.cancelled) {
+            this.points.push(this.copy(paused - this.began, this.pausedAt));
+            throw new CancelledError('the run was cancelled');
+          }
+          start = goOn;
+        } else {
+          // The engine may have stopped anywhere. The next run starts from the beginning.
+          this.key = '';
+          throw err;
+        }
       }
-      exitCode = status;
     }
     const outputs = new Map<string, Uint8Array>();
     this.collect('', outputs);
@@ -239,9 +287,12 @@ export class Session {
   /** Called by the engine between two commands. */
   private offer(stack: number): number {
     const { maxBytes = 160 * 1024 * 1024, gapMs = 50 } = this.options;
-    if (maxBytes === 0) return NEVER;
     const before = performance.now();
-    if (before < this.nextAt && !this.closeToAnEdit()) return POLL;
+    if (before >= this.pauseAt) {
+      this.pausedAt = stack;
+      throw PAUSE;
+    }
+    if (maxBytes === 0 || (before < this.nextAt && !this.closeToAnEdit())) return POLL;
     this.points.push(this.copy(before - this.began, stack));
     if (this.points.length > MAX_POINTS || this.memory.size > maxBytes) this.thinOut();
     const cost = performance.now() - before;
@@ -321,7 +372,10 @@ export class Session {
       if ((mode & 0xf000) === 0x4000) this.collect(path, out);
       else {
         const bytes = this.files.output(ino);
-        if (bytes) out.set(path, bytes.slice());
+        const input = this.inputs.get(path);
+        // A file that came out as it went in is no news, and tells a caller that
+        // runs until nothing changes to stop.
+        if (bytes && !(input && firstDifference(input, bytes) < 0)) out.set(path, bytes.slice());
       }
     }
   }

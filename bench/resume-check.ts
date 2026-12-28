@@ -87,32 +87,44 @@ function edit(): string {
   return `${path}@${Math.round((100 * at) / text.length)}% ${JSON.stringify(insert)}${removed ? ` -${removed}` : ''}`;
 }
 
-let carry = new Map<string, Uint8Array>();
+const carry = new Map<string, Uint8Array>();
 let bad = 0;
-const timed = <T>(f: () => T): [T, number] => {
+let cancelled = 0;
+const timed = async <T>(f: () => Promise<T>): Promise<[T, number]> => {
   const t = performance.now();
-  const r = f();
+  const r = await f();
   return [r, performance.now() - t];
 };
 for (let i = 0; i <= +opt.edits!; i++) {
   const what = i ? edit() : 'first';
   for (let pass = 1; pass <= 3; pass++) {
     const files = new Map([...sources, ...carry]);
-    const [a, ta] = timed(() => resuming.run({ args, files }));
-    const [b, tb] = timed(() => plain.run({ args, files }));
+    if (random(3) === 0) {
+      const stop = setTimeout(() => resuming.cancel(), 20 + random(300));
+      const cut = await resuming.run({ args, files }).then(
+        () => false,
+        (e) => {
+          if (e.name !== 'EngineCancelledError') throw e;
+          return true;
+        },
+      );
+      clearTimeout(stop);
+      if (cut) cancelled++;
+    }
+    const [a, ta] = await timed(() => resuming.run({ args, files }));
+    const [b, tb] = await timed(() => plain.run({ args, files }));
     const wrong = compare(a, b);
     if (wrong.length) bad++;
     if (!opt.quiet || wrong.length)
       console.log(
         `${String(i).padStart(3)}.${pass} ${ta.toFixed(0).padStart(5)} ms of ${tb.toFixed(0).padStart(5)}, reused ${(100 * a.reused).toFixed(0).padStart(3)} %, ${(resuming.size / 1048576).toFixed(0)} MB  ${what} ${wrong.length ? `DIFFERENT: ${wrong.join('; ')}` : ''}`,
       );
-    const next = new Map([...b.outputs].filter(([p]) => AUX.test(p)));
-    const same =
-      next.size === carry.size &&
-      [...next].every(([p, x]) => carry.has(p) && Buffer.compare(x, carry.get(p)!) === 0);
-    carry = next;
-    if (same) break;
+    const changed = [...b.outputs].filter(([p]) => AUX.test(p));
+    for (const [p, x] of changed) carry.set(p, x);
+    if (!changed.length) break;
   }
 }
-console.log(bad ? `${bad} runs were different` : 'every run was the same as from the start');
+console.log(
+  `${bad ? `${bad} runs were different` : 'every run was the same as from the start'} (${cancelled} cancelled in between)`,
+);
 process.exit(bad ? 1 : 0);
