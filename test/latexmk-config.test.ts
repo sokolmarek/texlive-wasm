@@ -31,6 +31,7 @@ vi.mock('../src/core/engine', () => ({
         }
         return { exitCode: 0, stdout: '', stderr: '', outputs, log: 'clean', durationMs: 1 };
       },
+      addFiles: async () => {},
       dispose: async () => {},
       isReady: () => true,
     };
@@ -91,6 +92,7 @@ describe('latexmk engine construction', () => {
         log: 'clean',
         durationMs: 1,
       }),
+      addFiles: async () => {},
       dispose: async () => {},
       isReady: () => true,
     };

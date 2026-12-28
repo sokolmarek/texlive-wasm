@@ -5,10 +5,18 @@
  * the first run left. Here the memory is put back instead: to the state before the
  * first command, or to a restore point in the middle of the document when
  * everything that was read until there is still the same. The run then goes on
- * from that point, and its results are those of a run from the start.
+ * from that point, and its results are those of a run from the start. Only the clock
+ * is not asked again: TeX looks at it once, when it starts.
  */
 
-import { FileStore, firstDifference, stillHolds, type FilesPoint } from './file-store';
+import {
+  FileStore,
+  firstDifference,
+  stillHolds,
+  type Change,
+  type FilesPoint,
+  type Seen,
+} from './file-store';
 import { MemoryHistory, type MemoryAccess, type MemoryPoint } from './memory-history';
 
 interface SessionFS {
@@ -96,6 +104,9 @@ export class CancelledError extends Error {
   override name = 'EngineCancelledError';
 }
 
+const holds = (seen: Readonly<Seen> | undefined, change: Change): boolean =>
+  !seen || stillHolds(seen, change);
+
 /** Lets everything that waits in the event loop happen. */
 function breathe(): Promise<void> {
   return new Promise((resolve) => {
@@ -117,7 +128,7 @@ export class Session {
   private readonly memory: MemoryHistory;
   private base: Point | null = null;
   private points: Point[] = [];
-  /** What has to be equal for any point to hold: arguments and names of files. */
+  /** What has to be equal for any point to hold: arguments, names of files, the day. */
   private key = '';
   private readonly ids = new Map<string, number>();
   private inputs: ReadonlyMap<string, Uint8Array> = new Map();
@@ -184,11 +195,21 @@ export class Session {
   }: SessionRun): Promise<SessionResult> {
     if (!this.base) throw new Error('texlive-wasm: mount() comes before run()');
     const { module: m } = this;
-    const key = JSON.stringify([args, cwd, [...files.keys()].sort()]);
+    const key = JSON.stringify([args, cwd, new Date().toDateString(), [...files.keys()].sort()]);
     let from = this.base;
+    this.edits.clear();
     if (key === this.key) {
+      const changes = new Map<number, Change>();
+      for (const [path, bytes] of files) {
+        const before = this.inputs.get(path)!;
+        const at = firstDifference(before, bytes);
+        if (at < 0) continue;
+        const id = this.ids.get(path)!;
+        changes.set(id, { at, sameLength: before.length === bytes.length });
+        this.edits.set(id, at);
+      }
       for (const point of this.points) {
-        if (!this.holds(point, files)) break;
+        if (![...changes].every(([id, c]) => holds(point.files.seen.get(id), c))) break;
         from = point;
       }
     }
@@ -201,7 +222,6 @@ export class Session {
     m.stackRestore(from.stack);
     this.files.written = 0;
     this.maxOutput = maxOutput;
-    const last = key === this.key ? this.inputs : new Map<string, Uint8Array>();
     this.inputs = files;
 
     const goOn = () => (m._texlive_resume(), 0);
@@ -218,16 +238,6 @@ export class Session {
       start = () => m.callMain([...args]);
     } else {
       for (const [path, bytes] of files) this.files.replaceInput(this.ids.get(path)!, bytes);
-      // Later runs are compared with the text of this one.
-      for (const { files: f } of this.points) {
-        for (const [id, seen] of f.seen) seen.bytes = files.get(this.pathOf(id)!)!;
-      }
-    }
-    this.edits.clear();
-    for (const [path, bytes] of files) {
-      const before = last.get(path);
-      const at = before ? firstDifference(before, bytes) : -1;
-      if (at >= 0) this.edits.set(this.ids.get(path)!, at);
     }
     this.began = performance.now() - from.at;
     // The first point follows at once: it saves loading the format and the file index.
@@ -268,20 +278,6 @@ export class Session {
       outputs,
       reused: from.at && Math.min(1, from.at / Math.max(total, performance.now() - this.began)),
     };
-  }
-
-  /** Whether everything that was read before this point reads the same now. */
-  private holds(point: Point, files: ReadonlyMap<string, Uint8Array>): boolean {
-    for (const [id, seen] of point.files.seen) {
-      const now = files.get(this.pathOf(id) ?? '');
-      if (!now || !stillHolds(seen, now)) return false;
-    }
-    return true;
-  }
-
-  private pathOf(file: number): string | undefined {
-    for (const [path, id] of this.ids) if (id === file) return path;
-    return undefined;
   }
 
   /** Called by the engine between two commands. */

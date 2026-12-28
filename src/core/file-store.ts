@@ -13,7 +13,6 @@ export interface HeapAccess {
 
 /** How much of a file the engine has seen. */
 export interface Seen {
-  bytes: Uint8Array;
   /** Everything before this offset was read. */
   upTo: number;
   /** Its end was reached too, so its length matters. */
@@ -128,7 +127,8 @@ export class FileStore {
       const f = this.project.get(file);
       if (!f) return 0;
       bytes = f.bytes.subarray(0, f.size);
-      if (f.input) this.look(file, f, offset + length, offset + length > f.size);
+      // Whoever read the last byte may also know that it was the last one.
+      if (f.input) this.look(file, f, offset + length, offset + length >= f.size);
     }
     if (offset >= bytes.length) return 0;
     const n = Math.min(length, bytes.length - offset);
@@ -152,9 +152,9 @@ export class FileStore {
     return 0;
   }
 
-  private look(file: number, { bytes, size }: ProjectFile, upTo: number, end: boolean): void {
+  private look(file: number, { size }: ProjectFile, upTo: number, end: boolean): void {
     let s = this.seen.get(file);
-    if (!s) this.seen.set(file, (s = { bytes, upTo: 0, end: false }));
+    if (!s) this.seen.set(file, (s = { upTo: 0, end: false }));
     s.upTo = Math.max(s.upTo, Math.min(size, upTo));
     s.end ||= end;
   }
@@ -181,23 +181,32 @@ export class FileStore {
   }
 }
 
-/** Whether what was seen of a file is the same in its new content. */
-export function stillHolds(seen: Readonly<Seen>, now: Uint8Array): boolean {
-  if (seen.bytes === now) return true;
-  if (seen.end ? now.length !== seen.bytes.length : now.length < seen.upTo) return false;
-  return same(seen.bytes, now, seen.upTo);
+/** What became of a file since the last run. */
+export interface Change {
+  /** The first byte that differs, or -1. */
+  at: number;
+  /** Whether it is as long as it was. */
+  sameLength: boolean;
 }
 
-function same(a: Uint8Array, b: Uint8Array, length: number): boolean {
-  for (let i = 0; i < length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
+/** Whether what was seen of a file is the same in its new content. */
+export const stillHolds = (seen: Readonly<Seen>, { at, sameLength }: Change): boolean =>
+  (at < 0 || at >= seen.upTo) && (sameLength || !seen.end);
 
 /** The first byte that differs, or -1. */
 export function firstDifference(a: Uint8Array, b: Uint8Array): number {
   if (a === b) return -1;
   const length = Math.min(a.length, b.length);
-  for (let i = 0; i < length; i++) if (a[i] !== b[i]) return i;
+  let i = 0;
+  // Pictures make a project large, and all of it is compared before each run.
+  if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+    const words = length >> 2;
+    const x = new Int32Array(a.buffer, a.byteOffset, words);
+    const y = new Int32Array(b.buffer, b.byteOffset, words);
+    while (i < words && x[i] === y[i]) i++;
+    i *= 4;
+  }
+  for (; i < length; i++) if (a[i] !== b[i]) return i;
   return a.length === b.length ? -1 : length;
 }
 

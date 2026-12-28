@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import { canResume, Session, type SessionOptions } from '../src/core/session';
+import { createRestoreEngine, type RestoreEngine } from './restore-engine';
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const files = (main: string, more: Record<string, string> = {}) =>
+  new Map(Object.entries({ 'main.tex': main, ...more }).map(([p, s]) => [p, enc(s)]));
+
+/** A restore point at every command, unless told otherwise. */
+function start(options: SessionOptions = {}): { engine: RestoreEngine; session: Session } {
+  const engine: RestoreEngine = createRestoreEngine((line) => void (session.stdout += `${line}\n`));
+  const session = new Session(engine, { gapMs: 0, ...options });
+  // Every look at the clock counts here.
+  const real = engine.texliveCheckpoint!;
+  engine.texliveCheckpoint = (stack) => {
+    (session as unknown as { nextAt: number }).nextAt = 0;
+    return real(stack);
+  };
+  session.mount([['tex/a.sty', enc('style')]]);
+  return { engine, session };
+}
+
+const pdf = async (session: Session, input: Map<string, Uint8Array>) => {
+  const { outputs, exitCode, stdout, reused } = await session.run({
+    args: ['main.tex'],
+    files: input,
+  });
+  return { pdf: new TextDecoder().decode(outputs.get('main.pdf')), exitCode, stdout, reused };
+};
+
+describe('a session', () => {
+  it('gives what a run from the start gives, and does less for it', async () => {
+    const text = 'a long text about nothing at all, in one line';
+    const { engine, session } = start();
+    await pdf(session, files(text));
+    const all = engine.commands;
+    const edited = text.replace('one', 'two');
+    engine.commands = 0;
+    const resumed = await pdf(session, files(edited));
+    expect(engine.commands).toBeLessThan(all / 2);
+    expect(engine.starts).toBe(1);
+    expect(resumed.reused).toBeGreaterThan(0);
+    const fresh = await pdf(start({ maxBytes: 0 }).session, files(edited));
+    expect({ ...resumed, reused: 0 }).toEqual(fresh);
+  });
+
+  it('starts over for other arguments or another file, but not for an edit', async () => {
+    const { engine, session } = start();
+    await pdf(session, files('some text'));
+    // Before the first command nothing of the document was read.
+    expect((await pdf(session, files('Some text'))).pdf).toMatch(/^Some text\[/);
+    expect(engine.starts).toBe(1);
+    await pdf(session, files('Some text', { 'new.tex': '' }));
+    expect(engine.starts).toBe(2);
+    await session.run({
+      args: ['-draftmode', 'main.tex'],
+      files: files('Some text', { 'new.tex': '' }),
+    });
+    expect(engine.starts).toBe(3);
+  });
+
+  it('starts over on the next day, because TeX asked for the date', async () => {
+    const { engine, session } = start();
+    await pdf(session, files('some text'));
+    const real = Date.prototype.toDateString;
+    Date.prototype.toDateString = () => 'another day';
+    try {
+      await pdf(session, files('some text'));
+    } finally {
+      Date.prototype.toDateString = real;
+    }
+    expect(engine.starts).toBe(2);
+  });
+
+  it('sees an edit in a file that was read in the middle', async () => {
+    const { session, engine } = start();
+    const main = 'before \\ and after';
+    await pdf(session, files(main, { 'other.tex': 'x', 'unread.tex': '1' }));
+    const second = await pdf(session, files(main, { 'other.tex': 'y', 'unread.tex': '1' }));
+    expect(second.pdf).toContain('before y and after');
+    engine.commands = 0;
+    await pdf(session, files(main, { 'other.tex': 'y', 'unread.tex': '2' }));
+    // Nothing that was read is different: only the last step is done again.
+    expect(engine.commands).toBeLessThan(3);
+  });
+
+  it('can be cancelled, and goes on where it stopped', async () => {
+    const { engine, session } = start();
+    const text = 'word '.repeat(40);
+    engine.onCommand = (position) => {
+      if (position < 100) return;
+      engine.onCommand = undefined;
+      session.cancel();
+      const until = performance.now() + 120;
+      while (performance.now() < until);
+    };
+    await expect(pdf(session, files(text))).rejects.toMatchObject({ name: 'EngineCancelledError' });
+    engine.commands = 0;
+    const after = await pdf(session, files(text));
+    expect(engine.commands).toBeLessThanOrEqual(text.length - 100 + 1);
+    expect(after).toMatchObject({ exitCode: 0, stdout: `done ${text.length + 1}\n` });
+    expect(after.pdf).toBe((await pdf(start().session, files(text))).pdf);
+  });
+
+  it('keeps the exit code of a document with errors, and can be used after it', async () => {
+    const { session } = start();
+    expect((await pdf(session, files('bad!'))).exitCode).toBe(1);
+    expect((await pdf(session, files('bad?'))).pdf).toMatch(/^bad\?\[/);
+  });
+
+  it('stops an engine that prints without end, and can be used after it', async () => {
+    const { session } = start();
+    await expect(
+      session.run({ args: ['main.tex'], files: files('some*'), maxOutput: 1000 }),
+    ).rejects.toMatchObject({ name: 'EngineOutputLimitError' });
+    expect((await pdf(session, files('some'))).pdf).toMatch(/^some\[/);
+  });
+
+  it('hands back only files that are not as they came', async () => {
+    const { session } = start();
+    const first = await session.run({ args: ['main.tex'], files: files('text') });
+    expect([...first.outputs.keys()]).toEqual(['main.pdf']);
+    const again = await session.run({
+      args: ['main.tex'],
+      files: new Map([...files('text'), ...first.outputs]),
+    });
+    expect([...again.outputs.keys()]).toEqual([]);
+  });
+
+  it('stays within the memory it may use', async () => {
+    const limit = 40 * 4096;
+    const { session } = start({ maxBytes: limit });
+    const text = 'word '.repeat(300);
+    await pdf(session, files(text));
+    // One more copy fits before the next look at the size.
+    expect(session.size).toBeLessThan(limit + 16 * 4096);
+    const edited = `${text.slice(0, -20)}other${text.slice(-20)}`;
+    expect((await pdf(session, files(edited))).pdf).toBe(
+      (await pdf(start({ maxBytes: 0 }).session, files(edited))).pdf,
+    );
+  });
+
+  it('recognizes an engine that was built without restore points', () => {
+    const engine: object = createRestoreEngine();
+    expect(canResume(engine)).toBe(true);
+    expect(canResume({ ...engine, _texlive_resume: undefined })).toBe(false);
+  });
+});

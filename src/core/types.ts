@@ -63,6 +63,12 @@ export interface EngineConfig {
    * artifacts without the backend.
    */
   lazyTds?: boolean;
+  /**
+   * How much memory pdfLaTeX may use to remember states of a compile. The next
+   * run goes on from the last state that an edit did not touch, and gives the same
+   * result as a run from the start. `false` turns it off; the default is 160 MB.
+   */
+  restorePoints?: false | { maxBytes?: number };
   /** Whether to use a Web Worker (default: true in browser, false in Node). */
   useWorker?: boolean;
   /** Verbosity for engine stdout/stderr piped through the wrapper. */
@@ -96,18 +102,24 @@ export interface RunOptions {
    */
   env?: Record<string, string>;
   /**
-   * Maximum wall-clock time before the run is aborted, in ms. The engine
-   * runs synchronously inside its worker, so aborting terminates the worker
-   * — the handle is unusable afterwards and must be recreated.
+   * Maximum wall-clock time before the run is stopped, in ms. See `signal` for
+   * what that does to the handle.
    */
   timeoutMs?: number;
   /**
-   * Cancels the run. Like `timeoutMs`, cancellation terminates the worker
-   * (callMain cannot be interrupted), so the handle is unusable afterwards.
+   * Stops the run, which then rejects. pdfLaTeX listens between two commands, and
+   * its handle can be used again: the next run even goes on where this one stopped.
+   * The other engines, and a macro that never ends, can only be stopped with their
+   * worker. Ask `isReady()` which of the two it was.
    * Consumed on the main thread — an AbortSignal is not structured-cloneable
    * and never crosses the worker boundary.
    */
   signal?: AbortSignal;
+  /**
+   * Stops pdfLaTeX when it has written this many bytes in one run, before a macro
+   * that prints without end fills the memory. Default: no limit.
+   */
+  maxOutputBytes?: number;
   /**
    * If true (default), the worker parses missing-file errors out of the .log
    * after a failed compile, asks the VFS backends for those paths, writes
@@ -142,6 +154,8 @@ export interface RunResult {
    * TDS copy — the eager fallback is correct but costs hundreds of MB.
    */
   lazyTds?: boolean;
+  /** The share of the work, 0 to 1, that was taken over from the last run. */
+  reused?: number;
 }
 
 export interface LogEntry {
@@ -191,6 +205,11 @@ export interface EngineHandle {
   readonly config: Readonly<EngineConfig>;
   /** Direct argv invocation. */
   run(options: RunOptions): Promise<RunResult>;
+  /**
+   * Adds files to the TeX tree of a running engine, by their path in it, such as
+   * `tex/latex/siunitx/siunitx.sty`. A font also needs its line in a font map.
+   */
+  addFiles(files: FileInput[]): Promise<void>;
   /** Release the worker and any allocated WASM heap. */
   dispose(): Promise<void>;
   /** Whether the underlying worker/module has been instantiated. */

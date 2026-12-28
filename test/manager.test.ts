@@ -28,6 +28,7 @@ vi.mock('../src/core/engine', () => ({
           durationMs: 1,
         };
       },
+      addFiles: async () => {},
       dispose: async () => {
         ready = false;
         disposed.push(id);

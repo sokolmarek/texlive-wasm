@@ -2,12 +2,13 @@
  * Worker entry point. One Comlink-exposed instance per engine.
  *
  * The worker caches the engine's ES-module factory, the ICU data bytes and
- * the full TDS file map, and builds a FRESH Emscripten module instance for
- * every run(): TeX engines are not reentrant — a second callMain() on the
- * same instance misbehaves (static C state, getopt position and kpathsea
+ * the full TDS file map. TeX engines are not reentrant: a second callMain() on
+ * the same instance misbehaves (static C state, getopt position and kpathsea
  * caches survive the first run; observed as wrong exit codes and wasm
- * "index out of bounds" traps). Instance setup costs an instantiation plus
- * repopulating MEMFS from the cached map, which is what correctness costs.
+ * "index out of bounds" traps). There are two ways around it:
+ * - pdfTeX runs in a Session (session.ts), which puts the memory back to what it
+ *   was, and repeats only what an edit made necessary.
+ * - The others get a FRESH Emscripten module instance for every run().
  *
  * Compile-time mandates we worked around:
  * - Emscripten ENV must be set BEFORE init; we sidestep by using TL's
@@ -22,11 +23,12 @@
  */
 
 import * as Comlink from 'comlink';
-import type { EngineConfig, EngineId, RunOptions, RunResult, VfsBackend } from './types';
+import type { EngineConfig, EngineId, FileInput, RunOptions, RunResult, VfsBackend } from './types';
 import { createBundleFs } from '../vfs/bundlefs';
 import { loadManifest } from './manifest';
 import { buildLsR } from './lsr';
 import { safeRelativePath, safeResolve } from './paths';
+import { CancelledError, canResume, Session, type SessionModule } from './session';
 
 /** Cloneable capability descriptor for one VFS backend. */
 export interface BackendMeta {
@@ -70,6 +72,10 @@ export interface WorkerInitOptions {
 export interface WorkerApi {
   init(opts: WorkerInitOptions, host?: BackendHost & Comlink.ProxyMarked): Promise<void>;
   run(opts: RunOptions): Promise<RunResult>;
+  /** Asks the current run to stop. False when this engine cannot, or none runs. */
+  cancel(): Promise<boolean>;
+  /** Adds files to the TeX tree, by their path in it. */
+  addFiles(files: FileInput[]): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -198,8 +204,13 @@ class WorkerImpl implements WorkerApi {
   // print/printErr into internal out/err ONCE at instantiation — reassigning
   // module.print afterwards has no effect, so the closures must stay fixed
   // and write through mutable buffers instead.
-  private stdoutBuf = '';
-  private stderrBuf = '';
+  private output = { stdout: '', stderr: '' };
+  /** The one instance that all runs share, for an engine with restore points. */
+  private session: Session | null = null;
+  /** False once an engine turned out to have no restore points. */
+  private sessions = true;
+  private running = false;
+  private stopped = false;
 
   async init(opts: WorkerInitOptions, host?: BackendHost): Promise<void> {
     this.engineId = opts.engineId;
@@ -291,8 +302,8 @@ class WorkerImpl implements WorkerApi {
     }
   }
 
-  /** Build a fresh engine instance with the TDS + ICU state applied. */
-  private async createInstance(): Promise<EmscriptenModule> {
+  /** An engine instance without any files but its own. */
+  private async instantiate(): Promise<EmscriptenModule> {
     if (!this.engineId || !this.glueFactory) {
       throw new Error('Worker.init() must be called before run()');
     }
@@ -301,10 +312,10 @@ class WorkerImpl implements WorkerApi {
       noInitialRun: true,
       thisProgram: `/bin/${this.engineId}`,
       print: (line: string) => {
-        this.stdoutBuf += line + '\n';
+        this.output.stdout += line + '\n';
       },
       printErr: (line: string) => {
-        this.stderrBuf += line + '\n';
+        this.output.stderr += line + '\n';
       },
       // Instantiate from the worker-cached Module instead of letting the
       // glue re-fetch + re-compile the binary for every fresh instance.
@@ -333,10 +344,45 @@ class WorkerImpl implements WorkerApi {
       // with fallback paths. We don't fail instance creation.
     }
 
+    // kpathsea looks up where its program is.
+    module.FS.mkdir('/bin');
+    module.FS.writeFile(`/bin/${this.engineId}`, new Uint8Array());
+    return module;
+  }
+
+  /** The session of this engine, or null if it has to do without. */
+  private async ensureSession(): Promise<Session | null> {
+    if (this.session) return this.session;
+    const { restorePoints, lazyTds } = this.config!;
+    if (!this.sessions || this.engineId !== 'pdflatex' || lazyTds === false) return null;
+    const module: object = await this.instantiate();
+    if (!canResume(module)) {
+      this.sessions = false;
+      return null;
+    }
+    const session = new Session(module as SessionModule, {
+      ...(typeof restorePoints === 'object' ? restorePoints : {}),
+      ...(restorePoints === false ? { maxBytes: 0 } : {}),
+    });
+    session.mount(this.withIndex());
+    this.lazyMounted = true;
+    return (this.session = session);
+  }
+
+  /**
+   * The TeX tree with a file index of what is ACTUALLY in it: any bundled ls-R is
+   * stale the moment the lazy-fetch retry adds a file.
+   */
+  private *withIndex(): Generator<[string, Uint8Array]> {
+    for (const entry of this.tdsFiles) if (entry[0] !== 'ls-R') yield entry;
+    yield ['ls-R', new TextEncoder().encode(buildLsR(this.tdsFiles.keys()))];
+  }
+
+  /** Build a fresh engine instance with the TDS + ICU state applied. */
+  private async createInstance(): Promise<EmscriptenModule> {
+    const module = await this.instantiate();
     const FS = module.FS;
-    const dirs = new Set<string>(['/']);
-    mkdirCached(FS, '/bin', dirs);
-    FS.writeFile(`/bin/${this.engineId}`, new Uint8Array());
+    const dirs = new Set<string>(['/', '/bin']);
     mkdirCached(FS, '/project', dirs);
     // XeTeX resolves by-name font requests through fontconfig, which hard-
     // fails at startup without a config file ("cannot read font names").
@@ -515,6 +561,16 @@ class WorkerImpl implements WorkerApi {
   }
 
   async run(opts: RunOptions): Promise<RunResult> {
+    this.running = true;
+    this.stopped = false;
+    try {
+      return await this.compile(opts);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async compile(opts: RunOptions): Promise<RunResult> {
     if (!this.engineId || !this.config || !this.glueFactory) {
       throw new Error('Worker.init() must be called before run()');
     }
@@ -534,12 +590,28 @@ class WorkerImpl implements WorkerApi {
     let stderr = '';
     let outputs = new Map<string, Uint8Array>();
     let log = '';
+    let reused = 0;
 
     // What we wrote into /project, so the run can hand back only what the
     // engine actually produced (see collectProduced).
     const inputs = new Map<string, Uint8Array>();
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const session = await this.ensureSession();
+      if (this.stopped) throw new CancelledError('the run was cancelled');
+      if (session) {
+        const result = await this.runInSession(session, opts);
+        ({ exitCode, outputs, log } = result);
+        stdout += result.stdout;
+        stderr += result.stderr;
+        reused = result.reused;
+        if (exitCode === 0 || attempt === maxRetries) break;
+        const missing = parseMissingFiles(log);
+        if (missing.length === 0 || (await this.fetchMissingIntoTds(missing)) === 0) break;
+        this.session = null; // Its tree is laid out once.
+        retriesUsed++;
+        continue;
+      }
       let module: EmscriptenModule;
       let FS: EmscriptenFS;
       try {
@@ -571,10 +643,9 @@ class WorkerImpl implements WorkerApi {
       }
       FS.chdir(cwd);
 
-      const argv = [...this.standardArgs(FS, opts), ...opts.args];
+      const argv = [...this.standardArgs(opts), ...opts.args];
 
-      this.stdoutBuf = '';
-      this.stderrBuf = '';
+      this.output = { stdout: '', stderr: '' };
       try {
         exitCode = module.callMain(argv);
       } catch (err) {
@@ -586,8 +657,8 @@ class WorkerImpl implements WorkerApi {
           throw err;
         }
       }
-      stdout += this.stdoutBuf;
-      stderr += this.stderrBuf;
+      stdout += this.output.stdout;
+      stderr += this.output.stderr;
 
       outputs = new Map<string, Uint8Array>();
       collectProduced(FS, '/project', '', inputs, outputs);
@@ -607,7 +678,7 @@ class WorkerImpl implements WorkerApi {
       if (exitCode === 0 || attempt === maxRetries) break;
 
       // xdvipdfmx writes no log file — its complaints only exist on stderr.
-      const missing = parseMissingFiles(log || `${this.stdoutBuf}\n${this.stderrBuf}`);
+      const missing = parseMissingFiles(log || `${this.output.stdout}\n${this.output.stderr}`);
       if (missing.length === 0) break;
       const fetched = await this.fetchMissingIntoTds(missing);
       if (fetched === 0) break;
@@ -623,6 +694,7 @@ class WorkerImpl implements WorkerApi {
       durationMs: performance.now() - startedAt,
       lazyFetchRetries: retriesUsed,
       lazyTds: this.lazyMounted,
+      reused,
     };
     // Hand the output buffers over instead of structured-cloning them: the
     // PDF (and any generated image) is otherwise copied once more on its way
@@ -642,12 +714,61 @@ class WorkerImpl implements WorkerApi {
     return Comlink.transfer(result, [...transferables]);
   }
 
+  private async runInSession(session: Session, opts: RunOptions) {
+    const files = new Map<string, Uint8Array>();
+    for (const file of opts.files ?? []) {
+      const rel = safeRelativePath(file.path);
+      if (!rel) {
+        throw new Error(`texlive-wasm: refusing file input with an escaping path: ${file.path}`);
+      }
+      files.set(rel, normalizeBytes(file.content));
+    }
+    const cwd = safeResolve('/project', opts.cwd ?? '/project');
+    if (!cwd) throw new Error(`texlive-wasm: refusing a cwd outside /project: ${opts.cwd}`);
+    this.output = session;
+    try {
+      const result = await session.run({
+        args: [...this.standardArgs(opts), ...opts.args],
+        files,
+        cwd,
+        ...(opts.maxOutputBytes !== undefined ? { maxOutput: opts.maxOutputBytes } : {}),
+      });
+      const logFile = result.outputs.get(`${this.jobStem(opts.args)}.log`);
+      return { ...result, log: logFile ? new TextDecoder().decode(logFile) : '' };
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      // After anything but these the memory of the engine cannot be trusted.
+      if (name !== 'EngineCancelledError' && name !== 'EngineOutputLimitError') this.session = null;
+      rethrowIfOom(err);
+      throw err;
+    }
+  }
+
+  async cancel(): Promise<boolean> {
+    // While the engine is still starting, the run stops before its first command.
+    if (!this.running || !this.sessions || this.engineId !== 'pdflatex') return false;
+    this.stopped = true;
+    this.session?.cancel();
+    return true;
+  }
+
+  async addFiles(files: FileInput[]): Promise<void> {
+    for (const file of files) {
+      const rel = safeRelativePath(file.path);
+      if (!rel) {
+        throw new Error(`texlive-wasm: refusing a file outside the TeX tree: ${file.path}`);
+      }
+      this.tdsFiles.set(rel, normalizeBytes(file.content));
+    }
+    if (files.length > 0) this.session = null; // Its tree is laid out once.
+  }
+
   /** -fmt/-cnf-line are web2c TeX-engine conventions; the other engines reject them. */
-  private standardArgs(FS: EmscriptenFS, opts: RunOptions): string[] {
+  private standardArgs(opts: RunOptions): string[] {
     if (!this.engineId || !TEX_ENGINES.has(this.engineId)) return [];
     const args: string[] = [];
     const fmt = FMT_PATH[this.engineId];
-    if (fmt && pathExists(FS, fmt)) {
+    if (fmt && this.tdsFiles.has(fmt.slice('/texmf-dist/'.length))) {
       args.push(`-fmt=${fmt}`);
     } else if (!selectsOwnFormat(opts.args)) {
       // Without a format the engine falls back to mktexfmt, which needs
@@ -671,18 +792,19 @@ class WorkerImpl implements WorkerApi {
       // permitted" (verified against the real engine).
       '-cnf-line=TEXMFVAR=/tmp/texmf-var',
       '-cnf-line=TEXMFCACHE=/tmp/texmf-var',
-      // The ls-R we regenerate per instance is exact, so db lookups are
-      // authoritative and every recursive `//` search below becomes a hash
-      // hit instead of a MEMFS directory walk.
+      // The ls-R we regenerate is exact, so what it does not name does not exist.
+      // `!!` says so. Without it kpathsea goes on to look into each of the tree's
+      // two thousand folders, for every optional file that LaTeX asks about: half
+      // the time of a compile.
       '-cnf-line=TEXMFDBS=/texmf-dist',
-      '-cnf-line=TEXINPUTS=.;/texmf-dist/tex//',
-      '-cnf-line=TFMFONTS=/texmf-dist/fonts/tfm//',
-      '-cnf-line=VFFONTS=/texmf-dist/fonts/vf//',
-      '-cnf-line=T1FONTS=/texmf-dist/fonts/type1//',
-      '-cnf-line=ENCFONTS=/texmf-dist/fonts/enc//',
-      '-cnf-line=TEXFONTMAPS=/texmf-dist/fonts/map//',
-      '-cnf-line=OPENTYPEFONTS=/texmf-dist/fonts/opentype//;/texmf-dist/fonts/truetype//;/texmf-dist/fonts/type1//',
-      '-cnf-line=TRUETYPEFONTS=/texmf-dist/fonts/truetype//',
+      '-cnf-line=TEXINPUTS=.;!!/texmf-dist/tex//',
+      '-cnf-line=TFMFONTS=!!/texmf-dist/fonts/tfm//',
+      '-cnf-line=VFFONTS=!!/texmf-dist/fonts/vf//',
+      '-cnf-line=T1FONTS=!!/texmf-dist/fonts/type1//',
+      '-cnf-line=ENCFONTS=!!/texmf-dist/fonts/enc//',
+      '-cnf-line=TEXFONTMAPS=!!/texmf-dist/fonts/map//',
+      '-cnf-line=OPENTYPEFONTS=!!/texmf-dist/fonts/opentype//;!!/texmf-dist/fonts/truetype//;!!/texmf-dist/fonts/type1//',
+      '-cnf-line=TRUETYPEFONTS=!!/texmf-dist/fonts/truetype//',
     );
     // RunOptions.env entries become texmf.cnf overrides — the only runtime
     // environment channel Emscripten leaves us (ENV is frozen after init).
@@ -771,6 +893,7 @@ class WorkerImpl implements WorkerApi {
     }
     this.glueFactory = null;
     this.wasmModule = null;
+    this.session = null;
     this.tdsFiles.clear();
     this.varFiles.clear();
   }

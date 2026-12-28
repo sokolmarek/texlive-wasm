@@ -48,6 +48,7 @@ function fakeHandle(
         durationMs: 1,
       };
     },
+    addFiles: async () => {},
     async dispose() {},
     isReady: () => true,
   };

@@ -11,6 +11,7 @@ import type {
   EngineConfig,
   EngineHandle,
   EngineId,
+  FileInput,
   RunOptions,
   RunResult,
   VfsBackend,
@@ -25,6 +26,9 @@ const DEFAULT_CONFIG: Required<Pick<EngineConfig, 'useWorker' | 'verbose'>> = {
 
 /** How long dispose() waits for the worker to acknowledge before terminating it. */
 const DISPOSE_GRACE_MS = 2000;
+
+/** How long a run may take to stop by itself. It listens ten times a second. */
+const CANCEL_GRACE_MS = 1000;
 
 export async function createEngine(id: EngineId, config: EngineConfig = {}): Promise<EngineHandle> {
   const merged: EngineConfig = { ...DEFAULT_CONFIG, ...config };
@@ -150,21 +154,41 @@ async function createWorkerEngine(
     if (signal?.aborted) throw new Error(`Engine ${id}: run aborted before it started`);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // callMain is synchronous inside the worker, so neither a timeout nor an
-    // abort can interrupt it — the only way to stop the engine is to kill the
-    // worker, which makes the handle unusable afterwards.
-    const onAbort = () => terminate('run aborted; worker terminated');
+    let last: ReturnType<typeof setTimeout> | undefined;
+    let stopped: string | null = null;
+    // An engine with restore points hears the request between two commands and can
+    // be used again. The others are deaf inside callMain, and so is TeX in a macro
+    // that never ends: there the only way is to kill the worker.
+    const stop = (reason: string) => {
+      stopped ??= reason;
+      last ??= setTimeout(() => terminate(`${reason}; worker terminated`), CANCEL_GRACE_MS);
+      void api.cancel().then(
+        (heard) => {
+          if (!heard && last !== undefined) terminate(`${reason}; worker terminated`);
+        },
+        () => {},
+      );
+    };
+    const onAbort = () => stop('run aborted');
     signal?.addEventListener('abort', onAbort, { once: true });
     if (options.timeoutMs !== undefined) {
       timer = setTimeout(
-        () => terminate(`run exceeded timeoutMs=${options.timeoutMs}; worker terminated`),
+        () => stop(`run exceeded timeoutMs=${options.timeoutMs}`),
         options.timeoutMs,
       );
     }
     try {
-      return await Promise.race([api.run(runOptions), killed]);
+      const result = await Promise.race([api.run(runOptions), killed]);
+      // Asked to stop, but it was done first. The caller does not wait for it any more.
+      if (stopped) throw new Error(`Engine ${id}: ${stopped}`);
+      return result;
+    } catch (err) {
+      if (stopped && ready) throw new Error(`Engine ${id}: ${stopped}`);
+      throw err;
     } finally {
       clearTimeout(timer);
+      clearTimeout(last);
+      last = undefined;
       signal?.removeEventListener('abort', onAbort);
     }
   };
@@ -174,6 +198,15 @@ async function createWorkerEngine(
     config,
     async run(options: RunOptions): Promise<RunResult> {
       const result = queue.then(() => doRun(options));
+      queue = result.catch(() => {});
+      return result;
+    },
+    async addFiles(files: FileInput[]): Promise<void> {
+      // In the queue, because a run lays the tree out.
+      const result = queue.then(() => {
+        if (!ready) throw new Error(`Engine ${id} has been disposed`);
+        return api.addFiles(files);
+      });
       queue = result.catch(() => {});
       return result;
     },
