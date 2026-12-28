@@ -30,6 +30,12 @@ static inline char *getpass(const char *prompt) {
 typedef off_t off64_t;
 #endif
 
+/* Called from the generated C of the engines (patches/01-pdftex-restore-points.patch),
+   defined in restore-points.c. Without a prototype the call would be typed
+   `int ()`, and wasm traps on a call with the wrong type. */
+void texlivecheckpoint(void);
+int texliveresuming(void);
+
 #endif /* __EMSCRIPTEN__ */
 
 #ifdef __wasi__
@@ -68,6 +74,10 @@ int   pipe(int[2]);
 int   dup(int);
 int   dup2(int, int);
 int   kill(pid_t, int);
+
+/* No restore points here: a WASI host runs the engine as one command. */
+static inline void texlivecheckpoint(void) {}
+static inline int texliveresuming(void) { return 0; }
 #ifdef __cplusplus
 }
 #endif

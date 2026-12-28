@@ -7,6 +7,7 @@ build/
 
 # Engine build artifacts (huge)
 engine/build/
+engine/build-*/
 engine/source/
 engine/.cache/
 

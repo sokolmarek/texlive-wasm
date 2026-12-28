@@ -45,7 +45,7 @@ EMCC_COMMON := \
 	-sSTACK_SIZE=8388608 \
 	-sMODULARIZE=1 \
 	-sEXPORT_ES6=1 \
-	-sEXPORTED_RUNTIME_METHODS=FS,callMain,PATH,HEAPU8,HEAPU32,stringToUTF8 \
+	-sEXPORTED_RUNTIME_METHODS=FS,callMain,PATH,HEAPU8,HEAPU32,stringToUTF8,stackSave,stackRestore \
 	-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_udata_setCommonData_78,_texlive_mount_lazy,_texlive_touch \
 	-sENVIRONMENT=worker,web,node \
 	-sFORCE_FILESYSTEM=1 \
@@ -62,6 +62,7 @@ EMCC_COMMON := \
 EM_LINK_DEPS := \
 	$(ROOT)/scripts/wasmfs-lazy.c \
 	$(ROOT)/scripts/wasmfs-lazy-lib.js \
+	$(ROOT)/scripts/restore-points.c \
 	$(ROOT)/scripts/stubs.c \
 	$(ROOT)/scripts/stubs_force.h \
 	$(MAKEFILE_LIST)
@@ -360,6 +361,14 @@ $$(BUILD_DIR)/$(1)/emscripten/$(1).wasm: $$(NATIVE_DONE) $$(if $$(TL_NEEDS_ICU_$
 	  $$(BUILD_DIR)/$(1)/emscripten/Work/libs/Makefile; \
 	sed -i 's|^MAKE_SUBDIRS = .*|MAKE_SUBDIRS = $$(TL_TEXK_$(1))|' \
 	  $$(BUILD_DIR)/$(1)/emscripten/Work/texk/Makefile; \
+	: "TL configures every program and library during make, needed or not." \
+	  "That is some forty configure scripts, and most of the time of a build."; \
+	sed -i 's|^CONF_SUBDIRS = .*|CONF_SUBDIRS = $$(TL_LIBS_$(1))|' \
+	  $$(BUILD_DIR)/$(1)/emscripten/Work/libs/Makefile; \
+	sed -i 's|^CONF_SUBDIRS = .*|CONF_SUBDIRS = $$(if $$(TL_WEB2C_TARGET_$(1)),web2c) $$(filter-out kpathsea ptexenc,$$(TL_TEXK_$(1)))|' \
+	  $$(BUILD_DIR)/$(1)/emscripten/Work/texk/Makefile; \
+	sed -i 's|^CONF_SUBDIRS = .*|CONF_SUBDIRS =|' \
+	  $$(BUILD_DIR)/$(1)/emscripten/Work/utils/Makefile; \
 	echo "==> [emscripten] $(1) — blanking unused web2c _DEPEND vars"; \
 	for dep in $$(TL_ALL_DEPENDS); do \
 	  case " $$(TL_KEEP_DEPENDS_$(1)) " in *" $$$$dep "*) continue ;; esac; \
@@ -424,11 +433,13 @@ $$(BUILD_DIR)/$(1)/emscripten/$(1).wasm: $$(NATIVE_DONE) $$(if $$(TL_NEEDS_ICU_$
 	OUT_DIR=$$(BUILD_DIR)/$(1)/emscripten; \
 	OBJS=""; \
 	for o in $$(TL_LINK_OBJS_$(1)); do \
-	  [ -f $$$$WORK/$$$$o ] && OBJS="$$$$OBJS $$$$WORK/$$$$o"; \
+	  [ -f $$$$WORK/$$$$o ] || { echo "==> [emscripten] $(1) — FAILED: $$$$o was not built (see make.log)"; exit 1; }; \
+	  OBJS="$$$$OBJS $$$$WORK/$$$$o"; \
 	done; \
 	ARCS=""; \
 	for a in $$(TL_LINK_ARCS_$(1)); do \
-	  [ -f $$$$WORK/$$$$a ] && ARCS="$$$$ARCS $$$$WORK/$$$$a"; \
+	  [ -f $$$$WORK/$$$$a ] || { echo "==> [emscripten] $(1) — FAILED: $$$$a was not built (see make.log)"; exit 1; }; \
+	  ARCS="$$$$ARCS $$$$WORK/$$$$a"; \
 	done; \
 	if [ -n "$$$$OBJS" ]; then \
 	  echo "==> [emscripten] $(1) — re-linking with our flags"; \
@@ -437,8 +448,10 @@ $$(BUILD_DIR)/$(1)/emscripten/$(1).wasm: $$(NATIVE_DONE) $$(if $$(TL_NEEDS_ICU_$
 	  emcc -Oz -c $$(ROOT)/scripts/stubs.c -o $$$$STUBS_O 2>/dev/null && \
 	  LAZY_O=$$$$OUT_DIR/wasmfs-lazy.o && \
 	  emcc -Oz -c $$(ROOT)/scripts/wasmfs-lazy.c -o $$$$LAZY_O && \
-	  em++ $$(EMCC_COMMON) --js-library $$(ROOT)/scripts/wasmfs-lazy-lib.js \
-	    -o $$$$OUT_DIR/$(1).js $$$$OBJS $$$$STUBS_O $$$$LAZY_O $$$$ARCS $$(TL_LINK_EXTRA_$(1)) \
+	  RESTORE_O=$$$$OUT_DIR/restore-points.o && \
+	  emcc -O3 -c $$(ROOT)/scripts/restore-points.c -o $$$$RESTORE_O && \
+	  em++ $$(EMCC_COMMON) -Wl,--wrap=getfilesize --js-library $$(ROOT)/scripts/wasmfs-lazy-lib.js \
+	    -o $$$$OUT_DIR/$(1).js $$$$OBJS $$$$STUBS_O $$$$LAZY_O $$$$RESTORE_O $$$$ARCS $$(TL_LINK_EXTRA_$(1)) \
 	    > $$$$OUT_DIR/link.log 2>&1 \
 	  || (echo "==> [emscripten] $(1) — link FAILED:"; tail -30 $$$$OUT_DIR/link.log; exit 1); \
 	else \
