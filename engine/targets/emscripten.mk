@@ -19,7 +19,7 @@ TL_SOURCE := $(SOURCE_DIR)/texlive-source
 EMSDK_ENV := source /opt/emsdk/emsdk_env.sh >/dev/null 2>&1 &&
 
 # Compile flags shared by every engine.
-#   -Oz                          smallest binary
+#   $(call opt,<engine>)         see common.mk; not in EMCC_COMMON
 #   -sWASMFS                     replaces the legacy MEMFS-only FS
 #   -sENVIRONMENT=worker         we always run from a Web Worker
 #   -sMODULARIZE -sEXPORT_ES6    so the JS glue is ESM, lazy-instantiable
@@ -35,7 +35,6 @@ EMSDK_ENV := source /opt/emsdk/emsdk_env.sh >/dev/null 2>&1 &&
 # Threading is governed by ENABLE_THREADS in common.mk (default off — see
 # the rationale there; a threaded build needs a cross-origin-isolated page).
 EMCC_COMMON := \
-	$(OPT) \
 	$(THREAD_LDFLAGS) \
 	-sWASMFS=1 \
 	-sALLOW_MEMORY_GROWTH=1 \
@@ -95,7 +94,7 @@ TL_LIBS_pdflatex := zlib libpng pplib zziplib xpdf
 TL_LIBS_xelatex  := zlib libpng freetype2 graphite2 harfbuzz icu teckit pplib zziplib xpdf
 TL_LIBS_lualatex := zlib libpng lua53 freetype2 graphite2 harfbuzz pplib zziplib xpdf
 TL_LIBS_bibtexu  := icu
-TL_LIBS_xdvipdfmx:= zlib libpng freetype2
+TL_LIBS_xdvipdfmx:= zlib libpng freetype2 libpaper
 TL_LIBS_makeindex:=
 TL_LIBS_synctex  := zlib
 
@@ -345,8 +344,8 @@ $$(BUILD_DIR)/$(1)/emscripten/$(1).wasm: $$(NATIVE_DONE) $$(if $$(TL_NEEDS_ICU_$
 	    $$(TL_CONFIGURE_COMMON) \
 	    $$(TL_CONFIGURE_FLAG_$(1)) \
 	    CC="$$$$WRAPPER emcc" CXX="$$$$WRAPPER em++" \
-	    CFLAGS="$$(OPT) $$(THREAD_CFLAGS) -D_GNU_SOURCE -Wno-error=implicit-function-declaration -Wno-error=int-conversion -include $$(ROOT)/scripts/stubs_force.h $$(if $$(TL_NEEDS_FC_$(1)),-I$$(FONTCONFIG_SRC) -I$$(FONTCONFIG_BUILD) -I$$(FREETYPE_INCLUDE) -I$$(EXPAT_INCLUDE))" \
-	    CXXFLAGS="$$(OPT) $$(THREAD_CFLAGS) -D_GNU_SOURCE -Wno-error=implicit-function-declaration -Wno-error=int-conversion -include $$(ROOT)/scripts/stubs_force.h $$(if $$(TL_NEEDS_FC_$(1)),-I$$(FONTCONFIG_SRC) -I$$(FONTCONFIG_BUILD) -I$$(FREETYPE_INCLUDE) -I$$(EXPAT_INCLUDE))" \
+	    CFLAGS="$$(call opt,$(1)) $$(THREAD_CFLAGS) -D_GNU_SOURCE -Wno-error=implicit-function-declaration -Wno-error=int-conversion -include $$(ROOT)/scripts/stubs_force.h $$(if $$(TL_NEEDS_FC_$(1)),-I$$(FONTCONFIG_SRC) -I$$(FONTCONFIG_BUILD) -I$$(FREETYPE_INCLUDE) -I$$(EXPAT_INCLUDE))" \
+	    CXXFLAGS="$$(call opt,$(1)) $$(THREAD_CFLAGS) -D_GNU_SOURCE -Wno-error=implicit-function-declaration -Wno-error=int-conversion -include $$(ROOT)/scripts/stubs_force.h $$(if $$(TL_NEEDS_FC_$(1)),-I$$(FONTCONFIG_SRC) -I$$(FONTCONFIG_BUILD) -I$$(FREETYPE_INCLUDE) -I$$(EXPAT_INCLUDE))" \
 	    $$(if $$(TL_NEEDS_FC_$(1)),FONTCONFIG_CFLAGS="-I$$(FONTCONFIG_SRC) -I$$(FONTCONFIG_BUILD)" FONTCONFIG_LIBS="$$(FONTCONFIG_LIB) $$(EXPAT_LIB)") \
 	    > configure.log 2>&1 \
 	  || (echo "==> [emscripten] $(1) — configure FAILED. Tail of configure.log:"; \
@@ -450,7 +449,7 @@ $$(BUILD_DIR)/$(1)/emscripten/$(1).wasm: $$(NATIVE_DONE) $$(if $$(TL_NEEDS_ICU_$
 	  emcc -Oz -c $$(ROOT)/scripts/wasmfs-lazy.c -o $$$$LAZY_O && \
 	  RESTORE_O=$$$$OUT_DIR/restore-points.o && \
 	  emcc -O3 -c $$(ROOT)/scripts/restore-points.c -o $$$$RESTORE_O && \
-	  em++ $$(EMCC_COMMON) -Wl,--wrap=getfilesize --js-library $$(ROOT)/scripts/wasmfs-lazy-lib.js \
+	  em++ $$(call opt,$(1)) $$(EMCC_COMMON) -Wl,--wrap=getfilesize --js-library $$(ROOT)/scripts/wasmfs-lazy-lib.js \
 	    -o $$$$OUT_DIR/$(1).js $$$$OBJS $$$$STUBS_O $$$$LAZY_O $$$$RESTORE_O $$$$ARCS $$(TL_LINK_EXTRA_$(1)) \
 	    > $$$$OUT_DIR/link.log 2>&1 \
 	  || (echo "==> [emscripten] $(1) — link FAILED:"; tail -30 $$$$OUT_DIR/link.log; exit 1); \

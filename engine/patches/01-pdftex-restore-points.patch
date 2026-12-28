@@ -38,10 +38,10 @@ index e98266c7..35ad87de 100644
  { vim: set syntax=web : }
 diff --git a/texk/web2c/pdftexdir/restore-points.ch b/texk/web2c/pdftexdir/restore-points.ch
 new file mode 100644
-index 00000000..19d993e6
+index 00000000..a005b6ef
 --- /dev/null
 +++ b/texk/web2c/pdftexdir/restore-points.ch
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,33 @@
 +% Restore points for the WebAssembly build. Public domain.
 +%
 +% |main_control| is never called recursively, so whenever it is about to ask
@@ -66,6 +66,11 @@ index 00000000..19d993e6
 +final_cleanup;
 +close_files_and_terminate;
 +do_final_end;
++end;
++@#
++procedure texlive_finish; {makes a whole \.{PDF} file of the pages so far, for a
++  look at them; the memory has to be put back afterwards}
++begin close_files_and_terminate;
 +end;
 +@#
 +@!init procedure init_prim; {initialize all the primitives}

@@ -37,6 +37,7 @@ void __wrap_getfilesize(int name) {
 
 /* Every engine without restore points links this file too, for the hashes. */
 __attribute__((weak)) void texlivegoon(void) {}
+__attribute__((weak)) void texlivefinish(void) {}
 
 /* Goes on from a restore point. The host has put the memory and the stack pointer
  * back. Ends in exit(), like main(). */
@@ -45,11 +46,18 @@ EMSCRIPTEN_KEEPALIVE void texlive_resume(void) {
   texlivegoon();
 }
 
+/* Closes the PDF file with the pages that are done. Nothing can go on after that
+ * except from a copy that was taken before. */
+EMSCRIPTEN_KEEPALIVE void texlive_finish(void) { texlivefinish(); }
+
 /* TeX allocates its largest tables for the largest documents. What it has not reached
  * of them yet is empty, and most of the memory. Absent in the other engines. */
 #define TABLE extern __attribute__((weak))
 TABLE char *fontinfo, *yzmem;
-TABLE int fmemptr, fontmemsize, memmin, lomemmax, himemmin;
+TABLE int fmemptr, fontmemsize, memmin, lomemmax, himemmin, totalpages;
+
+/* Pages that are in the PDF file by now. */
+EMSCRIPTEN_KEEPALIVE int texlive_pages(void) { return &totalpages ? totalpages : 0; }
 
 static uintptr_t skip[6];
 
