@@ -17,7 +17,7 @@ const STANDARD_ENCODING = 'fonts/enc/dvips/base/8a.enc';
  * font map, so a document looks here as it does there. For each the most characters that
  * may differ, and by how much at most.
  */
-const KNOWN = [
+export const KNOWN = [
   // Metrics for more sizes than there are outlines. The maps of amsfonts give them those
   // of the nearest size.
   [/^(cmbxti7|cmbxti12|cmitt12|cmsl6|wncy(b|i|r|ss)[5-9]|eu[frs][bm][689])$/, 128, 585],

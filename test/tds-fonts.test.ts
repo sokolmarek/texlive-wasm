@@ -28,6 +28,7 @@ const wrongWidths = widthsModule.wrongWidths as (files: Files) => {
   compared: number;
   wrong: string[];
 };
+const { KNOWN } = widthsModule as { KNOWN: [RegExp, number, number][] };
 const shortList = widthsModule.shortList as (wrong: string[], most?: number) => string;
 
 describe('the reader of Type 1 fonts', () => {
@@ -140,6 +141,58 @@ describe('the metrics of the T1 fonts', () => {
       expect(sizeOf(font), font).toBeCloseTo(size, 5);
     }
     expect(tfmSize(files.get('fonts/tfm/public/lm/ec-lmr10.tfm')!)).toBe(10);
+  });
+
+  // The comparison of widths cannot see a mix-up here: metric and outline would both be
+  // those of the wrong font.
+  it('belong to the font of the same shape', () => {
+    const drawn = new Map(standInFonts().map(([name, source]) => [name, source]));
+    for (const [style, shape] of Object.entries({
+      rm: 'r10',
+      sl: 'ro10',
+      ti: 'ri10',
+      ci: 'ri10', // The classical italic, which Latin Modern does not have.
+      cc: 'csc10',
+      sc: 'csco10',
+      oc: 'csco10',
+      ui: 'u10',
+      bx: 'bx10',
+      rb: 'b10',
+      bi: 'bxi10',
+      bl: 'bxo10',
+      xc: 'csc10', // Latin Modern has no bold small capitals.
+      ss: 'ss10',
+      si: 'sso10',
+      sx: 'ssbx10',
+      so: 'ssbo10',
+      tt: 'tt10',
+      st: 'tto10',
+      it: 'tti10',
+      tc: 'tcsc10',
+      vt: 'vtt10',
+      vi: 'vtto10',
+    })) {
+      expect(drawn.get(`ec${style}1000`), `ec${style}`).toBe(`ec-lm${shape}`);
+      expect(drawn.get(`tc${style}1000`), `tc${style}`).toBe(`ts1-lm${shape}`);
+    }
+    expect(['eclq8', 'ecli8', 'eclb8', 'eclo8', 'ecltt8'].map((font) => drawn.get(font))).toEqual([
+      'ec-lmssq8',
+      'ec-lmssqo8',
+      'ec-lmssqbx8',
+      'ec-lmssqbo8',
+      'ec-lmtt8',
+    ]);
+    expect(drawn.size).toBe(2 * 23 * 14 + 14 + 5 + 1);
+  });
+
+  it('are never let through as a known difference', () => {
+    const excused = (font: string) => KNOWN.some(([names]) => names.test(font));
+    expect(
+      standInFonts()
+        .map(([name]) => name)
+        .filter(excused),
+    ).toEqual([]);
+    expect(excused('cmtex9')).toBe(true);
   });
 
   it('are not made without the font of Latin Modern', () => {
