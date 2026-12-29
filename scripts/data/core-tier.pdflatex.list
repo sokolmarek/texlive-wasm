@@ -3,11 +3,16 @@ web2c/pdftex/pdflatex.fmt
 # It holds the patterns, so nothing reads them again.
 !tex/generic/hyph-utf8/**
 
-# Metrics of the T1 fonts that LaTeX takes without lmodern. The font map gives them
-# the outlines of Latin Modern.
-fonts/tfm/jknappen/ec/**
+# Metrics of the T1 fonts that LaTeX takes without lmodern: those of Latin Modern, whose
+# outlines the font map gives them.
+fonts/tfm/jknappen/ec/ec*.tfm
+fonts/tfm/jknappen/ec/tc*.tfm
 fonts/tfm/texlive-wasm/ec*.tfm
 fonts/tfm/texlive-wasm/tc*.tfm
+
+# The format has it. latexrelease reads it again on the way back to an older LaTeX, and
+# finds no way to go on without it.
+tex/generic/pdftex/glyphtounicode.tex
 
 # Small, and theses and papers often need them.
 tex/latex/carlisle/**

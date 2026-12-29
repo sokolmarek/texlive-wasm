@@ -451,6 +451,41 @@ describe('worker: what an engine prints', () => {
   });
 });
 
+describe('worker: two sources with the same file', () => {
+  it('takes it from the first one, as the README says', async () => {
+    let seen: string | undefined;
+    installEngine({
+      callMain: (args, fs) => {
+        seen = dec(fs.readFile('/texmf-dist/tex/latex/base/article.cls'));
+        return producesPdf(args, fs);
+      },
+    });
+    const trees = [
+      tdsMap({ 'tex/latex/base/article.cls': 'NEW' }),
+      tdsMap({ 'tex/latex/base/article.cls': 'OLD' }),
+    ];
+    const hosts = trees.map((tree) => hostFor(tree));
+    const host: BackendHost = {
+      read: (i, path) => hosts[i]!.host.read(0, path),
+      exists: (i, path) => hosts[i]!.host.exists(0, path),
+      list: (i, path) => hosts[i]!.host.list(0, path),
+      init: async () => {},
+      dispose: async () => {},
+    };
+    const worker = new WorkerImpl();
+    await worker.init(
+      {
+        engineId: 'pdflatex',
+        config: { enginePath },
+        backendMeta: hosts.flatMap(({ meta }) => meta),
+      },
+      host,
+    );
+    await worker.run({ args: ['main.tex'], files: [{ path: 'main.tex', content: 'doc' }] });
+    expect(seen).toBe('NEW');
+  });
+});
+
 describe('worker: lazy fetch for helper tools', () => {
   it("resolves a missing .bst out of bibtexu's own .blg and retries", async () => {
     let call = 0;

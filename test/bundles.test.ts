@@ -13,6 +13,7 @@ import * as archivesModule from '../scripts/tds/archives.mjs';
 import * as noticesModule from '../scripts/tds/notices.mjs';
 // @ts-expect-error plain JavaScript without types
 import * as programsModule from '../scripts/tds/programs.mjs';
+import { metric, type1Font } from './fonts';
 import { buildTar, type TarSpec } from './helpers';
 
 const tarFiles = archivesModule.tarFiles as (tar: Buffer) => Iterable<[string, Buffer]>;
@@ -37,7 +38,7 @@ const contentsOf = (archive: string) =>
   new Map(tarFiles(gunzipSync(readFileSync(archive)))) as Map<string, Buffer>;
 
 const folders: string[] = [];
-function folder(files: Record<string, string>): string {
+function folder(files: Record<string, string | Buffer>): string {
   const root = mkdtempSync(join(tmpdir(), 'bundles-'));
   folders.push(root);
   for (const [path, body] of Object.entries(files)) {
@@ -78,6 +79,10 @@ function pack(options: string[], name: string, files: Record<string, string> = T
   return contentsOf(join(artifacts, name));
 }
 const WHOLE: [string[], string] = [[], 'texmf.tar.gz'];
+const CORE: [string[], string] = [
+  ['--tier', 'core', '--engine', 'pdflatex'],
+  'texmf-core-pdflatex.tar.gz',
+];
 
 describe('the licences in a bundle', () => {
   /** SHA-256 of the texts as their authors publish them. */
@@ -269,6 +274,166 @@ describe('programs that need a computer', () => {
     expect(output).toMatch(
       /core-pdflatex\.tar\.gz: has programs for a computer: texmf\/tex\/a\.py, texmf\/tex\/a\.jar$/m,
     );
+  });
+});
+
+describe('the core bundle for pdfLaTeX', () => {
+  it('has the metrics of the T1 fonts, where older trees have others', () => {
+    const wanted = ['jknappen/ec/ecrm1000', 'jknappen/ec/tcrm1000', 'texlive-wasm/ectt0500'];
+    // There are neither outlines nor pictures of the invisible fonts for slides.
+    const others = ['jknappen/ec/ieclq8', 'public/bbm/bbm10'];
+    const files = pack(...CORE, {
+      ...TREE,
+      ...Object.fromEntries(
+        [...wanted, ...others].map((font) => [`texmf/fonts/tfm/${font}.tfm`, 'metric']),
+      ),
+    });
+    const metrics = [...files.keys()].filter((path) => path.endsWith('.tfm'));
+    expect(metrics.sort()).toEqual(wanted.map((font) => `texmf/fonts/tfm/${font}.tfm`));
+  });
+
+  it('has what a document reads that goes back to an older LaTeX', () => {
+    const path = 'texmf/tex/generic/pdftex/glyphtounicode.tex';
+    expect([...pack(...CORE, { ...TREE, [path]: 'text' }).keys()]).toContain(path);
+  });
+});
+
+describe('a font with the metric of another one', () => {
+  const FONTS = 13;
+  /** A tree whose fonts are all drawn 500 wide, by the width in their metrics. */
+  const tree = (width: number) => ({
+    'texmf/tex/latex/base/article.cls': 'class',
+    'texmf/fonts/map/pdftex/updmap/pdftex.map': Array.from(
+      { length: FONTS },
+      (_, i) => `test${i} Test "Vector ReEncodeFont" <vector.enc <test.pfb`,
+    ).join('\n'),
+    'texmf/fonts/enc/dvips/base/vector.enc': '/Vector [ /.notdef /one ] def',
+    'texmf/fonts/type1/public/lm/test.pfb': type1Font({ glyphs: { one: 500 } }),
+    ...Object.fromEntries(
+      Array.from({ length: FONTS }, (_, i) => [
+        `texmf/fonts/tfm/public/lm/test${i}.tfm`,
+        metric([width]),
+      ]),
+    ),
+  });
+
+  it('stops the packing, with a list that is short', () => {
+    const pack = (width: number) => {
+      const artifacts = folder(tree(width));
+      const result = run('pack-tds.mjs', '--artifacts', artifacts, '--no-brotli');
+      return { ...result, archives: readdirSync(artifacts).filter((name) => name !== 'texmf') };
+    };
+    expect(pack(500)).toMatchObject({ status: 0, archives: ['texmf.tar.gz'] });
+    const { status, output, archives } = pack(600);
+    expect(status).toBe(1);
+    expect(archives).toEqual([]);
+    expect(output).toMatch(
+      /texmf would have wrong metrics \(13\):\n {4}test0 is drawn by test\.pfb/,
+    );
+    expect(output).toMatch(/test9 is drawn by .*\n {4}and 3 more$/m);
+  });
+
+  it('stops the release, and every bundle is named', () => {
+    const root = folder({});
+    const bundle = (name: string, files: object) =>
+      writeFileSync(
+        join(root, name),
+        gzipSync(
+          buildTar([
+            ...BUNDLE_FILES.map((file) => ({ path: `texmf/licenses/${file}`, content: 'a' })),
+            ...Object.entries(files).map(([path, content]) => ({ path, content })),
+          ]),
+        ),
+      );
+    const { 'texmf/fonts/map/pdftex/updmap/pdftex.map': _, ...withoutMap } = tree(600);
+    bundle('texmf-core-pdflatex.tar.gz', tree(500));
+    // Its font map is in the core bundle.
+    bundle('texmf-languages-pdflatex.tar.gz', withoutMap);
+    bundle('texmf.tar.gz', tree(600));
+    const { status, output } = run('validate-artifacts.mjs', root);
+    expect(status).toBe(1);
+    expect(output).toMatch(/^ok {4}texmf-core-pdflatex\.tar\.gz /m);
+    for (const name of ['texmf-languages-pdflatex', 'texmf']) {
+      expect(output).toMatch(
+        new RegExp(
+          `^FAIL {2}${name}\\.tar\\.gz: has wrong metrics \\(13\\):\n {4}test0 [^]*and 3 more$`,
+          'm',
+        ),
+      );
+    }
+  });
+});
+
+describe('the format in a bundle', () => {
+  /** An engine whose log is what its format says. */
+  const ENGINE = `export default async () => {
+    const files = new Map();
+    return {
+      FS: {
+        mkdir() {},
+        chdir() {},
+        writeFile: (path, body) => files.set(path, body),
+        readFile: (path) => files.get(path),
+      },
+      callMain(options) {
+        const format = options.find((option) => option.startsWith('-fmt=')).slice(5);
+        files.set('/project/main.log', files.get(format));
+        process.exitCode = 0;
+        return Buffer.from(files.get(format)).includes('stop') ? 1 : 0;
+      },
+    };
+  };`;
+  const FORMATS = {
+    pdflatex: 'web2c/pdftex/pdflatex.fmt',
+    xelatex: 'web2c/xetex/xelatex.fmt',
+    lualatex: 'web2c/luatex/lualatex.fmt',
+  };
+  const LATEX = '\\edef\\fmtversion {2023-11-01}\n\\def\\patch@level{1}\n';
+  const STABLE = 'LaTeX2e <2023-11-01> patch level 1\n';
+  const DEVELOPMENT = 'LaTeX2e <2024-06-01> pre-release-0 (develop branch)\n';
+
+  /** What the validation says to a bundle with these formats, line by line. */
+  function validated(formats: Partial<typeof FORMATS>, engines = Object.keys(FORMATS)) {
+    const root = folder({
+      'package.json': '{"type":"module"}',
+      ...Object.fromEntries(engines.map((name) => [`${name}/emscripten/${name}.js`, ENGINE])),
+    });
+    writeFileSync(
+      join(root, 'texmf.tar.gz'),
+      gzipSync(
+        buildTar([
+          ...BUNDLE_FILES.map((file) => ({ path: `texmf/licenses/${file}`, content: 'a' })),
+          { path: 'texmf/tex/latex/base/latex.ltx', content: LATEX },
+          ...Object.entries(formats).map(([engine, content]) => ({
+            path: `texmf/${FORMATS[engine as keyof typeof FORMATS]}`,
+            content,
+          })),
+        ]),
+      ),
+    );
+    const { status, output } = run('validate-artifacts.mjs', root);
+    // There is no real engine in the folder.
+    expect(status).toBe(1);
+    return output.split('\n').filter((line) => line.includes('texmf.tar.gz'));
+  }
+
+  it('is started by its engine, and is of the same LaTeX as the packages', () => {
+    const all = { pdflatex: STABLE, xelatex: STABLE, lualatex: STABLE };
+    expect(validated(all)).toEqual([expect.stringMatching(/^ok {4}texmf\.tar\.gz /)]);
+    for (const [engine, format] of Object.entries(FORMATS)) {
+      expect(validated({ ...all, [engine]: DEVELOPMENT }), engine).toEqual([
+        `FAIL  texmf.tar.gz: ${format}: a development version: ${DEVELOPMENT.trim()}`,
+      ]);
+    }
+  });
+
+  it('is not taken for good when it cannot be started', () => {
+    expect(validated({ xelatex: `${STABLE}stop` })).toEqual([
+      'FAIL  texmf.tar.gz: web2c/xetex/xelatex.fmt: xelatex stops with 1: ',
+    ]);
+    expect(validated({ lualatex: STABLE }, ['pdflatex'])).toEqual([
+      'FAIL  texmf.tar.gz: has web2c/luatex/lualatex.fmt, but not the lualatex.js to check it with',
+    ]);
   });
 });
 

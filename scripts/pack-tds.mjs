@@ -24,7 +24,8 @@
  *   engine-artifacts/texmf-languages-<engine>.tar.gz / .tar.br
  *
  * Every bundle also has texmf/licenses/ (scripts/tds/notices.mjs), whatever its tier.
- * No bundle has the programs of the tree that need a computer (scripts/tds/programs.mjs).
+ * No bundle has the programs of the tree that need a computer (scripts/tds/programs.mjs),
+ * and none is made with a font whose metric does not fit its outlines (scripts/tds/widths.mjs).
  *
  * The tar is written by a minimal pure-JS USTAR writer (sorted entries,
  * zeroed mtime/uid/gid) so the bytes are reproducible and the script runs
@@ -45,8 +46,10 @@ import { join, relative, resolve } from 'node:path';
 
 import { lsR } from './ls-r.mjs';
 import { readPins } from './tds/archives.mjs';
+import { FONT_MAP } from './tds/fonts.mjs';
 import { bundleLicences } from './tds/notices.mjs';
 import { isProgram } from './tds/programs.mjs';
+import { shortList, wrongWidths } from './tds/widths.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -112,6 +115,15 @@ const files = new Map([
   ...bundleLicences(tree, readPins(), `v${version}`),
   ...[...tree].filter(([tds]) => !matcher || matcher(tds)),
 ]);
+// The font map of the languages is in the core bundle, which they are loaded next to.
+if (tree.has(FONT_MAP)) {
+  const { compared, wrong } = wrongWidths(new Map([[FONT_MAP, tree.get(FONT_MAP)], ...files]));
+  if (wrong.length > 0) {
+    console.error(`pack-tds: ${stem} would have wrong metrics (${wrong.length}):${shortList(wrong)}`);
+    process.exit(1);
+  }
+  console.error(`[pack-tds] ${compared} fonts have the metrics of their outlines`);
+}
 // Of a part of the tree the worker makes its own list.
 if (!matcher) files.set('ls-R', Buffer.from(lsR(files.keys())));
 

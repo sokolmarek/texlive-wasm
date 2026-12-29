@@ -23,7 +23,8 @@
  *
  * The archives with files for the engines (texmf*.tar.gz, biber-vfs.tar.gz) are
  * opened: no program for a computer may be in them, and those of TeX need the
- * folder licenses/.
+ * folder licenses/ and fonts whose metrics fit their outlines. Each format in them is
+ * started once by its engine, and has to be of the same LaTeX as the packages.
  */
 
 import {
@@ -35,12 +36,16 @@ import {
   readdirSync,
   statSync,
 } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { tarFiles } from './tds/archives.mjs';
+import { FONT_MAP } from './tds/fonts.mjs';
+import { FORMATS, LATEX, logOfStart, releaseProblems } from './tds/formats.mjs';
 import { BUNDLE_FILES } from './tds/notices.mjs';
 import { isNative, isProgram } from './tds/programs.mjs';
+import { shortList, wrongWidths } from './tds/widths.mjs';
 
 // makeindex.wasm — the smallest engine we ship — is ~190 KB. A 64 KB floor
 // sits well below every real build while still rejecting empty, truncated or
@@ -112,7 +117,7 @@ for (const f of files) {
   if (f.size > 0 && f.rel.endsWith('.gz')) {
     const head = readHead(f.abs, 2);
     if (head[0] !== 0x1f || head[1] !== 0x8b) fail(f.rel, 'not a gzip stream (bad magic)');
-    else checkArchive(f);
+    else await checkArchive(f);
   }
 }
 
@@ -143,13 +148,16 @@ if (failures.length > 0) {
   process.stderr.write(
     `validate-artifacts: ${failures.length} problem(s) in ${root}\n`,
   );
-  process.exit(1);
+} else {
+  process.stdout.write(
+    `validate-artifacts: ${selected.length} engine artifact(s) OK in ${root}\n`,
+  );
 }
-process.stdout.write(
-  `validate-artifacts: ${selected.length} engine artifact(s) OK in ${root}\n`,
-);
+// process.exit() would cut off what a pipe has not taken yet. It is set in either case,
+// because an engine that has run leaves its own exit code here.
+process.exitCode = failures.length > 0 ? 1 : 0;
 
-function checkArchive(f) {
+async function checkArchive(f) {
   const name = basename(f.rel);
   const isBiber = name === 'biber-vfs.tar.gz';
   if (!isBiber && !/^texmf(-\w+)*\.tar\.gz$/.test(name)) return;
@@ -166,12 +174,60 @@ function checkArchive(f) {
       : BUNDLE_FILES.filter((file) => !full.has(`texmf/licenses/${file}`));
     if (programs.length > 0) fail(f.rel, `has programs for a computer: ${programs.join(', ')}`);
     if (missing.length > 0) fail(f.rel, `has no licenses/${missing.join(', licenses/')}`);
-    if (programs.length + missing.length === 0) {
+    const fonts = isBiber ? [] : wrongFonts(f, entries);
+    if (fonts.length > 0) {
+      fail(f.rel, `has wrong metrics (${fonts.length}):${shortList(fonts)}`);
+    }
+    const formats = isBiber ? [] : await wrongFormats(entries);
+    for (const problem of formats) fail(f.rel, problem);
+    if (programs.length + missing.length + fonts.length + formats.length === 0) {
       passes.push(`${f.rel} (${entries.length} files)`);
     }
   } catch (err) {
     fail(f.rel, `cannot be unpacked: ${err.message}`);
   }
+}
+
+/** The files of a bundle by their path in the TeX tree. */
+function inTree(entries) {
+  return new Map(entries.map(([path, body]) => [path.replace(/^texmf\//, ''), body]));
+}
+
+/** What is wrong with the formats of a TeX bundle. */
+async function wrongFormats(entries) {
+  const tree = inTree(entries);
+  const problems = [];
+  for (const [engine, format] of Object.entries(FORMATS)) {
+    if (!tree.has(format)) continue;
+    const glue = files.find(({ rel }) => {
+      return basename(rel) === `${engine}.js` && !rel.split('/').includes('wasi');
+    });
+    if (!glue || !tree.has(LATEX)) {
+      problems.push(`has ${format}, but not the ${glue ? LATEX : `${engine}.js`} to check it with`);
+      continue;
+    }
+    try {
+      const { default: create } = await import(pathToFileURL(glue.abs).href);
+      const log = await logOfStart(create, engine, tree);
+      problems.push(...releaseProblems(log, tree.get(LATEX)).map((p) => `${format}: ${p}`));
+    } catch (err) {
+      problems.push(`${format}: ${err.message}`);
+    }
+  }
+  return problems;
+}
+
+/** The fonts of a TeX bundle whose metric belongs to other outlines. */
+function wrongFonts(f, entries) {
+  const files = inTree(entries);
+  if (!files.has(FONT_MAP)) {
+    // That of the languages is in the core bundle, which they are loaded next to.
+    const core = join(dirname(f.abs), basename(f.abs).replace('-languages-', '-core-'));
+    if (core === f.abs || !existsSync(core)) return [];
+    const map = new Map(tarFiles(gunzipSync(readFileSync(core)))).get(`texmf/${FONT_MAP}`);
+    if (map) files.set(FONT_MAP, map);
+  }
+  return files.has(FONT_MAP) ? wrongWidths(files).wrong : [];
 }
 
 function checkWasm(f) {
