@@ -320,6 +320,9 @@ describe('the licences of what is added', () => {
     const texts = {
       'tex/a.sty': '% Based on code by somebody, CC-by-sa-3.0:',
       'tex/b.sty': '% Creative Commons Attribution-ShareAlike 4.0',
+      'tex/c.sty': '% Lizenz: Creative Commons by-nc-sa Version 4.0',
+      'tex/d.sty': '% Creative Commons Attribution-Share Alike 3.0',
+      'tex/e.sty': '% http://creativecommons.org/licenses/by-sa/3.0/',
     };
     expect(underCopyleft(filesOf(texts))).toEqual(Object.keys(texts));
   });
@@ -372,8 +375,9 @@ describe('the licences of what is added', () => {
     expect(underCopyleft(files)).toEqual(others);
   });
 
-  it('has no package whose code has to stay under CC BY-SA', () => {
-    expect(readPins().groups['packages']).not.toHaveProperty('novel');
+  it('has no package whose code has to stay under CC BY-SA or CC BY-NC-SA', () => {
+    const { packages } = readPins().groups;
+    for (const name of ['novel', 'schule']) expect(packages).not.toHaveProperty(name);
   });
 });
 

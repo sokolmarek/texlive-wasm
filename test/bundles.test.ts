@@ -148,6 +148,7 @@ describe('the licences in a bundle', () => {
     const gpl = '%!PS\n/Notice (Version 3.1, GPL) readonly def\neexec';
     const files = {
       'fonts/type1/public/newtx/a.pfb': gpl,
+      'fonts/type1/public/newtx/three.pfb': '%!PS\n% Based on GNU FreeFonts. GNU 3.0\neexec',
       'fonts/type1/public/other/a.pfb': '%!PS\n/Notice (LPPL) readonly def\neexec GPL',
       'tex/latex/gnu/a.sty': '% under the GNU General Public License',
       'tex/latex/alike/a.sty': '% Creative Commons Attribution-ShareAlike 4.0',
@@ -172,6 +173,10 @@ describe('the licences in a bundle', () => {
     expect(patterns).toContain('/releases/tag/v1.0.0\n');
     expect(patterns).toContain('/archive/hyphen-slovak.tar.xz');
     expect(sections['FONTS UNDER THE GNU GPL']).toMatch(/^ {2}fonts\/type1\/public\/newtx$/m);
+    expect(sections['FONTS UNDER THE GNU GPL']).toMatch(
+      /name version 3[^]*\n\n {2}fonts\/type1\/public\/newtx\/three\.pfb\n\n/,
+    );
+    expect(notice).not.toContain('newtx/a.pfb');
     expect(notice).not.toContain('public/other');
     expect(sections['OTHER FILES THAT NAME A GNU LICENCE']).toMatch(/^ {2}tex\/latex\/gnu$/m);
     expect(sections['CREATIVE COMMONS ATTRIBUTION-SHAREALIKE']).toMatch(/^ {2}tex\/latex\/alike$/m);

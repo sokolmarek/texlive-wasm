@@ -45,7 +45,8 @@ const GNU = new RegExp(
   'i',
 );
 export const namesGnu = (text) => GNU.test(text);
-export const namesShareAlike = (text) => /\bCC[- ]BY[- ]SA\b|\bshare-?alike\b/i.test(text);
+// Also as in the address of a licence, 'licenses/by-sa/4.0', and with '-nc' between.
+export const namesShareAlike = (text) => /\bBY[- ](NC[- ])?SA\b|\bshare[- ]?alike\b/i.test(text);
 
 /** The files that may name a copyleft licence, by the reason why. */
 const MAY_NAME_COPYLEFT = [
@@ -67,7 +68,6 @@ const MAY_NAME_COPYLEFT = [
   // These print the name of a licence into a document.
   /\/acmart\/acmart\.cls$/,
   /\/langsci\/langscibook\.cls$/,
-  /\/schule\/schule\.mod\.Lizenzen\.code\.tex$/,
   /\/tuda-ci\/tudathesis\.cfg$/,
 
   // The header of a pattern file lists its licences, and refusedPatterns() reads that.

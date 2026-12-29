@@ -24,5 +24,6 @@ The compiled TeX engine artifacts shipped alongside this package (as GitHub
 Release tarballs, not in the npm package) are derived from TeX Live
 (https://tug.org/texlive/) and retain their original licenses (predominantly
 LPPL, GPL family, and engine-specific terms). Each engine artifact tarball
-contains a NOTICE file with attribution; the full per-component breakdown is
-in the TeX Live source tree's LICENSE.TL.
+contains a NOTICE file with its licence and the address of its source, and
+each TeX bundle has the folder texmf/licenses with the licence texts, a NOTICE
+and a list of the added packages.

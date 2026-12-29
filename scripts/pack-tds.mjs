@@ -83,6 +83,10 @@ try {
   process.exit(1);
 }
 
+// Ubuntu's packages have one that is under the AGPL and nothing else. An app with it
+// would have to offer its own source, and nobody needs it: it prints a picture.
+const LEFT_OUT = 'tex/latex/hereapplies/';
+
 const matcher = loadMatcher();
 
 console.error(`[pack-tds] creating ${stem} tar archive (reproducible, pure JS)...`);
@@ -97,6 +101,7 @@ const tree = new Map();
       const body = readFileSync(full);
       // Both are made anew; a tree from an unpacked bundle has old ones.
       if (tds === 'ls-R' || tds.startsWith('licenses/')) continue;
+      if (tds.startsWith(LEFT_OUT)) continue;
       if (!isProgram(tds, body)) tree.set(tds, body);
     }
   }

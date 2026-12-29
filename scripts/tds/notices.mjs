@@ -130,7 +130,8 @@ function packageList({ release, urls, groups }) {
 
 /** What the files of a tree say about licences that ask for more than most others. */
 function findings(files) {
-  const found = { gnuFonts: new Set(), gnu: new Set(), shareAlike: new Set(), unsold: new Set() };
+  const kinds = ['gnuFonts', 'gnu3Fonts', 'gnu', 'shareAlike', 'unsold'];
+  const found = Object.fromEntries(kinds.map((kind) => [kind, new Set()]));
   for (const [path, body] of files) {
     const text = licenceText(path, body);
     const isFont = path.startsWith('fonts/');
@@ -138,7 +139,13 @@ function findings(files) {
       .split('/')
       .slice(0, isFont ? -1 : 3)
       .join('/');
-    if (namesGnu(text)) (/\.(pfb|otf|ttf)$/.test(path) ? found.gnuFonts : found.gnu).add(folder);
+    if (namesGnu(text)) {
+      if (!/\.(pfb|otf|ttf)$/.test(path)) found.gnu.add(folder);
+      else {
+        found.gnuFonts.add(folder);
+        if (/\bGNU\s*3(\.0)?\b/i.test(text)) found.gnu3Fonts.add(path);
+      }
+    }
     if (namesShareAlike(text)) found.shareAlike.add(folder);
     if (/be\s+distributed\s+in\s+exchange\s+for\s+money/.test(text)) found.unsold.add(path);
   }
@@ -146,7 +153,7 @@ function findings(files) {
 }
 
 function bundleNotice(files, { release, urls }, version) {
-  const { gnuFonts, gnu, shareAlike, unsold } = findings(files);
+  const { gnuFonts, gnu3Fonts, gnu, shareAlike, unsold } = findings(files);
   return [
     `The TeX tree of texlive-wasm ${version}\n${REPOSITORY}`,
     paragraph(`This is a selection of ${release} with changes, and comes without any warranty.
@@ -177,16 +184,21 @@ function bundleNotice(files, { release, urls }, version) {
       .join('\n'),
 
     'FONTS UNDER THE GNU GPL',
-    paragraph(`Fonts in these folders are under the GPL, as their headers say. No header names
-      a version of it, so any version applies. txfonts and pxfonts are by Young Ryu, and
-      Michael Sharpe made fonts of newtx and newpx from them. Of the added packages only these
-      two have fonts with no other licence than the GPL.`),
+    paragraph(`Fonts in these folders are under the GPL, as their headers say. txfonts and
+      pxfonts are by Young Ryu, and Michael Sharpe made fonts of newtx and newpx from them. Of
+      the added packages only these two have fonts with no other licence than the GPL.`),
     paragraph(`The headers of the URW fonts, FPL and Math Pazo allow that a PDF file contains
       the font, whatever the licence of the document is. Libertine, and what newtx has made
       from it, can be used under the OFL instead.`),
     listed(gnuFonts),
-    paragraph('The last name in each line is that of the package. Its archive has the source:'),
-    `  ${urls[0]}/archive/<package>.tar.xz`,
+    paragraph(`These are made from GNU FreeFont, and their headers name version 3 of the GPL
+      (GPL-3.0.txt). The headers of the others name no version, so any version applies to them.`),
+    listed(gnu3Fonts),
+    paragraph(`The last name of a folder is that of the package. The source is in its archive,
+      and for some packages, such as fpl, mathpazo and newpx, in a second one:`),
+    [`  ${urls[0]}/archive/<package>.tar.xz`, `  ${urls[0]}/archive/<package>.source.tar.xz`].join(
+      '\n',
+    ),
 
     'OTHER FILES THAT NAME A GNU LICENCE',
     paragraph(`In these folders are files under the GPL, the LGPL or the AGPL, or files that
