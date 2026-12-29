@@ -114,4 +114,4 @@ writeFileSync(
   `${[...languages.files.keys(), ...t1.files.keys()].sort().join('\n')}\n`,
 );
 console.log(`Added ${added.size} files (${(bytes / 1e6).toFixed(1)} MB)`);
-console.log(`ls-R: ${writeLsR(TREE)} entries`);
+console.log(`ls-R: ${writeLsR(TREE)} files`);

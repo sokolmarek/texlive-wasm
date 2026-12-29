@@ -5,26 +5,18 @@
  * for `\usepackage[backend=bibtex]{biblatex}` documents. Verifies the .bbl
  * is produced, UTF-8 authors survive, and the final PDF resolves citations.
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
+import { treeFiles } from './tds/tree.mjs';
+
 const REPO = fileURLToPath(new URL('..', import.meta.url));
-const TEXMF = join(REPO, 'engine-artifacts/texmf');
 const ICU_DATA = join(REPO, 'engine-artifacts/icudt78l.dat');
 
 // Read the TDS once; each engine step needs a fresh instance (engines are
 // not reentrant), so the tree is re-materialized per instance from memory.
-const tds = new Map();
-(function walk(abs, rel) {
-  for (const n of readdirSync(abs)) {
-    const a = join(abs, n);
-    const r = rel ? `${rel}/${n}` : n;
-    let s; try { s = statSync(a); } catch { continue; }
-    if (s.isDirectory()) walk(a, r);
-    else if (s.isFile()) { try { tds.set(r, readFileSync(a)); } catch {} }
-  }
-})(TEXMF, '');
+const tds = new Map(treeFiles(process.argv.slice(2)));
 console.log(`TDS files: ${tds.size}`);
 
 const MAIN_TEX = `\\documentclass{article}

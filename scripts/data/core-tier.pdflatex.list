@@ -48,9 +48,17 @@ fonts/type1/public/rsfs/**
 fonts/type1/public/stmaryrd/**
 fonts/type1/public/wasy-type1/**
 
-# BibTeX runs on the tree of the engine that it works for.
+# BibTeX and makeindex run on the tree of the engine that they work for.
+bibtex/bst/amscls/**
 bibtex/bst/base/**
+bibtex/bst/biblatex/**
 bibtex/bst/elsarticle/**
 bibtex/bst/ieeetran/**
 bibtex/bst/llncs/**
+bibtex/bst/natbib/**
 bibtex/bst/revtex/**
+bibtex/bib/ieeetran/**
+makeindex/base/**
+makeindex/latex/**
+makeindex/memoir/**
+makeindex/nomencl/**

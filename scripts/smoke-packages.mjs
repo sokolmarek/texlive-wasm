@@ -11,14 +11,10 @@
  *
  * A bundle can lack a file that the tree has, which only the second one finds.
  */
-import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { gunzipSync } from 'node:zlib';
-import { tarFiles } from './tds/archives.mjs';
+import { pathToFileURL } from 'node:url';
+import { ARTIFACTS, treeFiles } from './tds/tree.mjs';
 
-const ARTIFACTS = fileURLToPath(new URL('../engine-artifacts', import.meta.url));
-const TEXMF = join(ARTIFACTS, 'texmf');
 const ENGINE = join(ARTIFACTS, 'pdflatex/emscripten/pdflatex.js');
 const T = '/texmf-dist';
 
@@ -86,27 +82,11 @@ const DOCUMENTS = {
   revtex: [inClass('revtex4-2'), 'report.cls'],
 };
 
-/** The files of the tree, or of the bundles that are asked for. */
-function* treeFiles() {
-  const tiers = process.argv.slice(2);
-  for (const tier of tiers) {
-    const bundle = readFileSync(join(ARTIFACTS, `texmf-${tier}-pdflatex.tar.gz`));
-    for (const [name, body] of tarFiles(gunzipSync(bundle))) yield [name.slice(6), body];
-  }
-  if (tiers.length > 0) return;
-  for (const entry of readdirSync(TEXMF, { recursive: true, withFileTypes: true })) {
-    const abs = join(entry.parentPath ?? entry.path, entry.name);
-    if (!entry.isFile() || /\.(otf|ttf)$/.test(entry.name)) continue;
-    yield [abs.slice(TEXMF.length + 1).replaceAll('\\', '/'), readFileSync(abs)];
-  }
-}
-
 const files = new Map();
 const names = new Set();
 const folderSet = new Set();
-for (const [path, body] of treeFiles()) {
-  // The list of the files is made from the whole tree, and TeX finds them without it.
-  if (path === 'ls-R') continue;
+for (const [path, body] of treeFiles(process.argv.slice(2))) {
+  if (/\.(otf|ttf)$/.test(path)) continue;
   files.set(path, new Uint8Array(body));
   names.add(path.slice(path.lastIndexOf('/') + 1));
   for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
