@@ -18,6 +18,8 @@
  *   icudt78l.dat.gz                  — ICU data (single gzipped file)
  *   texmf.tar.gz                     — full TDS bundle (from scripts/pack-tds.mjs)
  *   texmf-core-<engine>.tar.gz       — per-engine core TDS bundle (idem)
+ *   texmf-<engine>.tar.gz            — full bundle for one engine (idem)
+ *   texmf-languages-<engine>.tar.gz  — languages, to load next to a core bundle (idem)
  *   checksums.json                   — { version, generatedAt, assets: { name: { size, sha256 } } }
  *
  * The TDS bundles are NOT re-packed here: `scripts/pack-tds.mjs` already
@@ -237,15 +239,16 @@ function assertNonEmptyFile(path) {
 
 /**
  * TDS bundles produced by scripts/pack-tds.mjs. Names are the published
- * contract: `texmf.tar.gz` (full) and `texmf-core-<engine>.tar.gz` (the tier a
- * mobile app preloads). Brotli siblings stay out of the release — WebKit has
+ * contract: `texmf.tar.gz` (full), `texmf-core-<engine>.tar.gz` (the tier a
+ * mobile app preloads), `texmf-languages-<engine>.tar.gz` (what it adds for other
+ * languages) and `texmf-<engine>.tar.gz` (all that the engine can read). Brotli siblings stay out of the release — WebKit has
  * no DecompressionStream('br'), so the gzip bundle is the one every target can
  * unpack.
  */
 function findTdsBundles(artifactsDir) {
   const found = [];
   for (const name of readdirSync(artifactsDir).sort()) {
-    if (name === 'texmf.tar.gz' || /^texmf-core-[A-Za-z0-9]+\.tar\.gz$/.test(name)) {
+    if (/^texmf(-(core|languages))?(-[A-Za-z0-9]+)?\.tar\.gz$/.test(name)) {
       const path = join(artifactsDir, name);
       if (statSync(path).isFile()) found.push({ name, path });
     }

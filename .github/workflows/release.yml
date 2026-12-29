@@ -171,6 +171,11 @@ jobs:
         # cache would silently publish a truncated TeX tree.
         run: bash scripts/fetch-tds.sh
 
+      # Languages, the classes of publishers and fonts, from pinned archives of the
+      # same TeX Live. Before the formats: only those can hold hyphenation patterns.
+      - name: add languages, packages and fonts
+        run: node scripts/add-packages.mjs
+
       # biblatex validates the .bbl format version and biber validates the .bcf
       # version — a mismatched pair refuses to run. Fail before the smoke so the
       # failure names the real cause.
@@ -202,6 +207,9 @@ jobs:
           for engine in pdflatex xelatex lualatex; do
             node scripts/pack-tds.mjs --tier core --engine "$engine" --no-brotli
           done
+          # The only engine with an engine-tier list so far, for tablet apps.
+          node scripts/pack-tds.mjs --tier full --engine pdflatex --no-brotli
+          node scripts/pack-tds.mjs --tier languages --engine pdflatex --no-brotli
           ls -la engine-artifacts/*.tar.gz
 
       - name: upload TDS bundles

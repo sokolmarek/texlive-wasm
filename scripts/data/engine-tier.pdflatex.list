@@ -1,0 +1,28 @@
+# What pdfLaTeX, BibTeX and makeindex can read out of the whole tree, for
+# `pack-tds.mjs --tier full --engine pdflatex`. A line with ! takes away again.
+
+tex/**
+!tex/luatex/**
+!tex/lualatex/**
+!tex/xetex/**
+!tex/xelatex/**
+!tex/latex-dev/**
+!tex/optex/**
+# The format has the patterns.
+!tex/generic/hyphen/**
+!tex/generic/hyph-utf8/**
+!tex/generic/dehyph*/**
+!tex/generic/ruhyphen/**
+!tex/generic/ukrhyph/**
+fonts/tfm/**
+fonts/vf/**
+fonts/type1/**
+fonts/enc/**
+fonts/map/pdftex/updmap/pdftex.map
+fonts/map/glyphlist/**
+# Icon fonts that exist only in this format, which pdfTeX embeds as well.
+fonts/truetype/public/academicons/**
+bibtex/**
+makeindex/**
+web2c/texmf.cnf
+web2c/pdftex/pdflatex.fmt

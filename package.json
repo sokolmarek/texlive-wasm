@@ -64,6 +64,8 @@
     "bundle:build": "tsx scripts/build-bundle.ts",
     "artifacts:validate": "node scripts/validate-artifacts.mjs engine-artifacts",
     "smoke:lazy": "node scripts/smoke-lazy.mjs",
+    "tds:add": "node scripts/add-packages.mjs",
+    "tds:pin": "node scripts/pin-packages.mjs",
     "tds:pack": "node scripts/pack-tds.mjs",
     "release:pack": "node scripts/pack-release.mjs",
     "tauri": "npm --prefix examples/tauri run tauri --",

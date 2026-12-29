@@ -1,0 +1,105 @@
+// Font maps, and Latin Modern under the names of the fonts that LaTeX asks for.
+//
+// No side effects, so the tests can import it.
+
+/** The one font map that pdfTeX and xdvipdfmx read. */
+export const FONT_MAP = 'fonts/map/pdftex/updmap/pdftex.map';
+
+/** The lines of a font map by the font they are for. */
+export function fontLines(map) {
+  const lines = map
+    .toString('latin1')
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  return new Map(
+    lines.filter((line) => /^[^%*#;\s]/.test(line)).map((line) => [line.split(/\s/, 1)[0], line]),
+  );
+}
+
+/** pdfTeX reads one font map, and warns about a second line for a font. */
+export function mergeFontMap(map, more) {
+  const known = fontLines(map);
+  const added = more.filter((line) => {
+    const font = line.split(/\s/, 1)[0];
+    return !known.has(font) && known.set(font, line);
+  });
+  return Buffer.from(`${[map.toString('latin1').trimEnd(), ...added].join('\n')}\n`, 'latin1');
+}
+
+// The fonts LaTeX asks for with \usepackage[T1]{fontenc}, and for the bullets of
+// a plain list, are drawn by the cm-super package, which is under the GPL and has
+// 60 MB. Without them such a document gives no PDF at all. Latin Modern has the
+// same design, and stands in for them under their names.
+const ROMAN = ['r', { 500: 5, 600: 6, 700: 7, 800: 8, 900: 9, 1000: 10, 1200: 12, 1728: 17 }];
+const BOLD = ['bx', { 500: 5, 600: 6, 700: 7, 800: 8, 900: 9, 1000: 10, 1200: 12 }];
+const SLANTED = ['ro', { 800: 8, 900: 9, 1000: 10, 1200: 12, 1728: 17 }];
+const ITALIC = ['ri', { 700: 7, 800: 8, 900: 9, 1000: 10, 1200: 12 }];
+const SANS = ['ss', { 800: 8, 900: 9, 1000: 10, 1200: 12, 1728: 17 }];
+const SANS_SLANTED = ['sso', SANS[1]];
+const TYPEWRITER = ['tt', { 800: 8, 900: 9, 1000: 10, 1200: 12 }];
+const single = (name) => [name, { 1000: 10 }];
+
+const STAND_INS = {
+  rm: ROMAN,
+  sl: SLANTED,
+  ti: ITALIC,
+  cc: single('csc'),
+  bx: BOLD,
+  rb: single('b'),
+  bi: single('bxi'),
+  bl: single('bxo'),
+  xc: single('csc'),
+  ui: single('u'),
+  sc: single('csco'),
+  oc: single('csco'),
+  ss: SANS,
+  si: SANS_SLANTED,
+  sx: single('ssbx'),
+  so: single('ssbo'),
+  tt: TYPEWRITER,
+  st: single('tto'),
+  it: single('tti'),
+  tc: single('tcsc'),
+  vt: single('vtt'),
+  vi: single('vtto'),
+};
+const SIZES = [500, 600, 700, 800, 900, 1000, 1095, 1200, 1440, 1728, 2074, 2488, 2986, 3583];
+
+/** Every EC and TC font name with the Latin Modern font that stands in for it. */
+export function standInFonts() {
+  const fonts = [];
+  for (const [prefix, encoding] of [
+    ['ec', 'ec-lm'],
+    ['tc', 'ts1-lm'],
+  ]) {
+    for (const [style, [name, designs]] of Object.entries(STAND_INS)) {
+      const drawn = Object.keys(designs).map(Number);
+      for (const size of SIZES) {
+        const design = designs[drawn.filter((d) => d <= size).pop() ?? drawn[0]];
+        fonts.push([
+          `${prefix}${style}${String(size).padStart(4, '0')}`,
+          `${encoding}${name}${design}`,
+        ]);
+      }
+    }
+  }
+  return [...fonts, ['ecssdc10', 'ec-lmssdc10']];
+}
+
+/**
+ * The font map lines for the EC and TC fonts, and the metrics of those that
+ * `tree` does not have. A font keeps its own metrics where it has some.
+ */
+export function standIns(tree, hasMetrics = () => false) {
+  const lines = fontLines(tree.get(FONT_MAP));
+  const files = new Map();
+  const mapLines = [];
+  for (const [name, source] of standInFonts()) {
+    const metrics = tree.get(`fonts/tfm/public/lm/${source}.tfm`);
+    const line = lines.get(source);
+    if (!metrics || !line) throw new Error(`The tree has no ${source} for ${name}`);
+    if (!hasMetrics(name)) files.set(`fonts/tfm/texlive-wasm/${name}.tfm`, metrics);
+    mapLines.push(name + line.slice(source.length));
+  }
+  return { files, mapLines };
+}

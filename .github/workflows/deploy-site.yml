@@ -22,6 +22,9 @@ on:
       - 'demo/**'
       - 'src/**'
       - 'scripts/fetch-tds.sh'
+      - 'scripts/add-packages.mjs'
+      - 'scripts/tds/**'
+      - 'scripts/data/texlive-packages.json'
       - 'scripts/pack-tds.mjs'
       - 'scripts/build-fmt.mjs'
       - 'scripts/build-xelatex-fmt.mjs'
@@ -75,6 +78,10 @@ jobs:
 
       - name: fetch TDS (no-op on cache hit)
         run: bash scripts/fetch-tds.sh
+
+      # Without the fonts, which would double what a visitor downloads.
+      - name: add languages and packages
+        run: node scripts/add-packages.mjs patterns languages packages
 
       # biblatex validates the .bbl format version and biber validates the
       # .bcf version — a mismatched pair refuses to run (observed live:

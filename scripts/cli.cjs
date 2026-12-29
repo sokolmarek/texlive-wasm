@@ -7,8 +7,9 @@
  *     Default dest:    ./public/texlive-wasm
  *     Default version: v<package.json version> (or $TEXLIVE_WASM_VERSION)
  *     Default assets:  all .tar.gz + icudt78l.dat.gz listed in the release's
- *                      checksums.json (the full TDS bundle is large — pass
- *                      --assets to narrow it down).
+ *                      checksums.json, without the TDS bundles that only hold
+ *                      parts of texmf.tar.gz (that one is large — pass --assets
+ *                      to narrow the download down).
  *
  *   npx @typeward/texlive-wasm download-assets --tag v0.1.0 ./static/wasm
  *   npx @typeward/texlive-wasm download-assets --assets pdflatex-emscripten,texmf-core-pdflatex,icudt78l.dat.gz
@@ -16,7 +17,7 @@
  *   npx @typeward/texlive-wasm version
  *
  * Engine archives are unpacked to <dest>/<engine>/<target>/ and the download
- * is discarded. TDS bundles (texmf.tar.gz, texmf-core-<engine>.tar.gz) are
+ * is discarded. TDS bundles (texmf*.tar.gz) are
  * BOTH unpacked to <dest>/texmf/ and kept as archives: the library's
  * `bundleUrl` — and examples/tauri's HEAD probe for
  * <dest>/texmf-core-<engine>.tar.gz — fetch the archive itself over HTTP.
@@ -36,7 +37,10 @@ const REPO_OWNER = process.env.TEXLIVE_WASM_REPO_OWNER || 'sokolmarek';
 const REPO_NAME = process.env.TEXLIVE_WASM_REPO_NAME || 'texlive-wasm';
 
 // Published TDS bundle names (scripts/pack-tds.mjs → scripts/pack-release.mjs).
-const TDS_BUNDLE = /^texmf(-core-[A-Za-z0-9]+)?\.tar\.(gz|br)$/;
+const TDS_BUNDLE = /^texmf(-(core|languages))?(-[A-Za-z0-9]+)?\.tar\.(gz|br)$/;
+// Parts of texmf.tar.gz for hosts that load only one engine. By default nobody
+// needs to download the same files twice.
+const PART_OF_FULL = /^texmf-(?!core-)/;
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -50,7 +54,8 @@ function usage() {
       'Defaults:\n' +
       '  dest    ./public/texlive-wasm\n' +
       '  tag     v<package.json version>  (or env TEXLIVE_WASM_VERSION)\n' +
-      '  assets  every .tar.gz + .dat.gz published with the release\n' +
+      '  assets  every .tar.gz + .dat.gz published with the release, except\n' +
+      '          texmf-<engine> and texmf-languages-<engine>\n' +
       '\n' +
       'The wrapper version, the release tag and the version inside the release\'s\n' +
       'checksums.json must agree; download-assets refuses to mix them. Override\n' +
@@ -60,6 +65,9 @@ function usage() {
       '  <engine>-emscripten   engine glue + wasm, unpacked to <dest>/<engine>/emscripten/\n' +
       '  texmf-core-<engine>   per-engine core TDS bundle: kept as .tar.gz AND unpacked\n' +
       '  texmf                 full TDS bundle (large): kept as .tar.gz AND unpacked\n' +
+      '  texmf-<engine>        the full bundle without what only other engines read\n' +
+      '  texmf-languages-<engine>\n' +
+      '                        languages other than English, to load next to a core bundle\n' +
       '  icudt78l.dat.gz       ICU data, needed by xelatex and bibtexu\n',
   );
 }
@@ -131,7 +139,7 @@ async function downloadAssets(opts) {
   const available = Object.keys(checksums.assets ?? {});
   // Accept both "pdflatex-emscripten" and "pdflatex-emscripten.tar.gz":
   // checksums.json keys carry the archive suffix.
-  const assetNames = (opts.assets ?? available).map((name) => {
+  const assetNames = (opts.assets ?? available.filter((name) => !PART_OF_FULL.test(name))).map((name) => {
     if (checksums.assets?.[name]) return name;
     const suffixed = available.find(
       (a) => a === `${name}.tar.gz` || a === `${name}.gz` || a === `${name}.dat.gz`,

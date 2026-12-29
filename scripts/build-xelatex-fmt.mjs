@@ -6,6 +6,8 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'n
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
+import { refusedInFormat } from './tds/languages.mjs';
+
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TEXMF = join(REPO_ROOT, 'engine-artifacts/texmf');
 const XELATEX_JS = join(REPO_ROOT, 'engine-artifacts/xelatex/emscripten/xelatex.js');
@@ -59,6 +61,8 @@ try {
     '-ini', '-etex',
     '-interaction=nonstopmode',
     '-jobname=xelatex',
+    // Otherwise the log breaks its lines in the middle of file names.
+    '-cnf-line=max_print_line=2000',
     '-cnf-line=TEXMFCNF=/texmf-dist/web2c',
     '-cnf-line=TEXMF=/texmf-dist',
     '-cnf-line=TEXMFDIST=/texmf-dist',
@@ -81,6 +85,7 @@ const problems = [];
 if (exitCode !== 0) problems.push(`engine exited with ${exitCode}`);
 problems.push(...fatalMarkers(log));
 if (!Module.FS.analyzePath('/work/xelatex.fmt').exists) problems.push('no fmt produced');
+for (const path of refusedInFormat(TEXMF, log)) problems.push(`the licence of ${path} does not allow it`);
 
 if (problems.length > 0) {
   console.error('[build-xelatex-fmt] FAILED:');
