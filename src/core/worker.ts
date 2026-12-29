@@ -295,7 +295,8 @@ class WorkerImpl implements WorkerApi {
       this.icuData = new Uint8Array(await r.arrayBuffer());
     }
 
-    // Drain every backend that exposes list() into the in-worker TDS map.
+    // Drain every backend that exposes list() into the in-worker TDS map. The first
+    // one that has a path wins, as it does when a file is read later on.
     for (const backend of this.backends) {
       if (!backend.list) continue;
       const paths = await backend.list('');
@@ -303,7 +304,7 @@ class WorkerImpl implements WorkerApi {
         // A backend's own listing is not automatically trustworthy — an
         // archive it unpacked chose these names.
         const rel = safeRelativePath(tdsPath);
-        if (!rel) continue;
+        if (!rel || this.tdsFiles.has(rel)) continue;
         const bytes = await backend.read(tdsPath);
         if (bytes) this.tdsFiles.set(rel, bytes);
       }

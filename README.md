@@ -371,7 +371,7 @@ implements the interface by itself, such as a test double, has to add it.
 An engine looks for a file of the TeX tree in this order:
 
 1. the bundle, in memory;
-2. the backends in `EngineConfig.vfs`. Without any, the browser's private file system (OPFS), and
+2. the backends in `EngineConfig.vfs`, the first one first. Without any, the browser's private file system (OPFS), and
    then `cdnBaseUrl` if it is set.
 
 ## Which files are trusted
