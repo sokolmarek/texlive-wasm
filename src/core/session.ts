@@ -44,7 +44,7 @@ export interface SessionModule extends MemoryAccess {
   _texlive_pages?(): number;
   texliveLazyBackend?: unknown;
   texliveCheckpoint?: (stack: number) => number;
-  texliveSizeMatters?: (yes: number) => void;
+  texliveSizeMatters?: (how: number) => void;
 }
 
 /** Whether this artifact was built with restore points. */
@@ -110,6 +110,18 @@ const LOOK = Symbol('look');
 const POLL = 200;
 /** How close before an edit a point is wanted, in bytes: about a paragraph. */
 const CLOSE = 3000;
+/** So many places are remembered. Somebody who writes goes back and forth. */
+const MAX_PLACES = 4;
+
+/** Where somebody changed a file. The next change is likely there too. */
+interface Place {
+  at: number;
+  /** Since the last run, and not before that. */
+  now: boolean;
+  /** Whether there is a point shortly before it. */
+  close: boolean;
+  passed: boolean;
+}
 
 export class OutputLimitError extends Error {
   override name = 'EngineOutputLimitError';
@@ -147,8 +159,10 @@ export class Session {
   private key = '';
   private readonly ids = new Map<string, number>();
   private inputs: ReadonlyMap<string, Uint8Array> = new Map();
-  /** Where files differ from the last run, by file. The next edit is likely there too. */
-  private readonly edits = new Map<number, { at: number; close: boolean }>();
+  /** By path, the latest at the end. */
+  private readonly places = new Map<string, Place>();
+  /** What the last run wrote. A change to that is nobody's edit. */
+  private wrote: ReadonlySet<string> = new Set();
   private edited = false;
   private began = 0;
   private nextAt = 0;
@@ -185,7 +199,7 @@ export class Session {
       },
     };
     module.texliveCheckpoint = (stack) => this.offer(stack);
-    module.texliveSizeMatters = (yes) => void (files.sizeMatters = yes !== 0);
+    module.texliveSizeMatters = (how) => void (files.sizeAsked = how);
   }
 
   private get previewMs(): number {
@@ -225,7 +239,7 @@ export class Session {
     const { module: m } = this;
     const key = JSON.stringify([args, cwd, new Date().toDateString(), [...files.keys()].sort()]);
     let from = this.base;
-    this.edits.clear();
+    for (const place of this.places.values()) place.now = false;
     if (key === this.key) {
       const changes = new Map<number, Change>();
       for (const [path, bytes] of files) {
@@ -234,7 +248,9 @@ export class Session {
         if (at < 0) continue;
         const id = this.ids.get(path)!;
         changes.set(id, { at, sameLength: before.length === bytes.length });
-        this.edits.set(id, { at, close: false });
+        if (this.wrote.has(path)) continue;
+        this.places.delete(path);
+        this.places.set(path, { at, now: true, close: false, passed: false });
       }
       for (const point of this.points) {
         if (![...changes].every(([id, c]) => holds(point.files.seen.get(id), c))) break;
@@ -260,12 +276,18 @@ export class Session {
       for (const [path, bytes] of files) {
         this.ids.set(path, this.create(`/project/${path}`, bytes, true, known));
       }
+      this.files.rivals.clear();
+      for (const [path, id] of this.ids) {
+        const rival = this.ids.get(`${path}.tex`);
+        if (rival !== undefined) this.files.rivals.add(id).add(rival);
+      }
       m.FS.chdir(cwd);
       // A copy, because callMain puts the name of the program into the list it is given.
       start = () => m.callMain([...args]);
     } else {
       for (const [path, bytes] of files) this.files.replaceInput(this.ids.get(path)!, bytes);
     }
+    this.edited = this.findPlaces();
     this.began = performance.now() - from.at;
     // The first point follows at once: it saves loading the format and the file index.
     this.nextAt = from === this.base ? 0 : performance.now() + (this.options.gapMs ?? 50);
@@ -273,7 +295,6 @@ export class Session {
     this.preview = (m._texlive_finish && m._texlive_pages && preview) || null;
     // After an edit the page with it is wanted. Without one nothing was shown yet,
     // so whatever there is after a moment is welcome, and more of it later.
-    this.edited = this.edits.size > 0;
     this.previewAfter = this.edited ? Infinity : Math.max(1, preview?.page ?? 1);
     this.previewFrom = this.edited ? 0 : this.previewMs;
     let exitCode: number | null = null;
@@ -308,6 +329,7 @@ export class Session {
     }
     const outputs = new Map<string, Uint8Array>();
     this.collect('', outputs);
+    this.wrote = new Set(outputs.keys());
     this.length = performance.now() - this.began;
     return {
       exitCode,
@@ -326,7 +348,7 @@ export class Session {
       this.pausedAt = stack;
       throw PAUSE;
     }
-    const close = this.closeToAnEdit();
+    const close = this.closeToAPlace();
     if (this.preview && this.canLook(before - this.began)) {
       this.pausedAt = stack;
       throw LOOK;
@@ -341,21 +363,44 @@ export class Session {
     return POLL;
   }
 
-  /** Once per edit, shortly before the engine reads what changed. */
-  private closeToAnEdit(): boolean {
-    for (const [file, edit] of this.edits) {
-      const upTo = this.files.seenUpTo(file);
-      if (upTo === null || upTo < edit.at - CLOSE) continue;
-      const first = !edit.close;
-      edit.close = true;
-      if (upTo > edit.at) {
-        this.edits.delete(file);
-        if (this.preview && this.previewAfter === Infinity) {
-          // It is on the page that is being filled now, or runs over to the next.
-          const pages = this.module._texlive_pages!();
-          this.previewAfter = Math.max(pages + 1, this.preview.page ?? 1);
-        }
-      } else if (first) return true;
+  /** Prepares for a point before each place. Returns whether one is new. */
+  private findPlaces(): boolean {
+    for (const path of this.places.keys()) {
+      if (this.places.size > MAX_PLACES) this.places.delete(path);
+    }
+    this.files.forgetStops();
+    let found = false;
+    for (const [path, place] of this.places) {
+      const id = this.ids.get(path);
+      if (id === undefined) continue;
+      found ||= place.now;
+      const upTo = this.files.seenUpTo(id);
+      place.passed = upTo !== null && upTo > place.at;
+      place.close = upTo !== null && upTo >= place.at - CLOSE;
+      // Not right before it, because the next change can begin a few letters earlier.
+      this.files.stopAt(id, place.at - Math.min(200, place.at >> 1));
+    }
+    return found;
+  }
+
+  /** Once per place, shortly before the engine reads what is there. */
+  private closeToAPlace(): boolean {
+    for (const [path, place] of this.places) {
+      if (place.passed) continue;
+      const id = this.ids.get(path);
+      const upTo = id === undefined ? null : this.files.seenUpTo(id);
+      if (upTo === null || upTo < place.at - CLOSE) continue;
+      if (upTo <= place.at) {
+        if (place.close) continue;
+        place.close = true;
+        return true;
+      }
+      place.passed = true;
+      if (place.now && this.preview && this.previewAfter === Infinity) {
+        // It is on the page that is being filled now, or runs over to the next.
+        const pages = this.module._texlive_pages!();
+        this.previewAfter = Math.max(pages + 1, this.preview.page ?? 1);
+      }
     }
     return false;
   }
@@ -408,10 +453,22 @@ export class Session {
   /** Drops a quarter of the points, those that have another one close by. */
   private thinOut(): void {
     const { points } = this;
-    for (let n = Math.ceil(points.length / 4); n > 0 && points.length > 2; n--) {
-      let least = 1;
+    // The first saves loading the format, and the last is where the run is.
+    const needed = new Set([points[0], points.at(-1)]);
+    for (const [path, { at }] of this.places) {
+      const id = this.ids.get(path);
+      if (id === undefined) continue;
+      let before = points[0];
+      for (const p of points) if ((p.files.seen.get(id)?.upTo ?? 0) <= at) before = p;
+      needed.add(before);
+    }
+    for (let n = Math.ceil(points.length / 4); n > 0; n--) {
       const room = (i: number) => points[i + 1]!.at - points[i - 1]!.at;
-      for (let i = 2; i < points.length - 1; i++) if (room(i) < room(least)) least = i;
+      let least = -1;
+      for (let i = 1; i < points.length - 1; i++) {
+        if (!needed.has(points[i]) && (least < 0 || room(i) < room(least))) least = i;
+      }
+      if (least < 0) break;
       points.splice(least, 1);
     }
     this.memory.keepOnly([this.base!, ...points].map((p) => p.memory));

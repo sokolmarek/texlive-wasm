@@ -84,6 +84,41 @@ describe('a session', () => {
     expect(engine.commands).toBeLessThan(3);
   });
 
+  describe('the place of an edit', () => {
+    const main = `${'a'.repeat(100)}\\${'b'.repeat(100)}`;
+    const other = (edit: string) => ({ 'other.tex': `short file ${edit} with an edit` });
+    /** Points only at the first command and before the places. */
+    const sparse = () => {
+      const engine = createRestoreEngine(undefined, 16);
+      const session = new Session(engine, { gapMs: 1e9 });
+      session.mount([]);
+      const commands = async (input: Map<string, Uint8Array>) => {
+        engine.commands = 0;
+        const { pdf: got } = await pdf(session, input);
+        const whole = await pdf(start({ maxBytes: 0 }).session, input);
+        expect(got).toBe(whole.pdf);
+        return engine.commands;
+      };
+      return commands;
+    };
+
+    it('is where the next run goes on, also at the beginning of a file', async () => {
+      const commands = sparse();
+      await commands(files(main, other('')));
+      expect(await commands(files(main, other('1')))).toBeGreaterThan(200);
+      expect(await commands(files(main, other('12')))).toBeLessThan(130);
+      expect(await commands(files(main, other('')))).toBeLessThan(130);
+    });
+
+    it('is still known after an edit somewhere else', async () => {
+      const commands = sparse();
+      await commands(files(main, other('')));
+      await commands(files(main, other('1')));
+      expect(await commands(files(`c${main}`, other('1')))).toBeGreaterThan(200);
+      expect(await commands(files(`c${main}`, other('12')))).toBeLessThan(130);
+    });
+  });
+
   it('can be cancelled, and goes on where it stopped', async () => {
     const { engine, session } = start();
     const text = 'word '.repeat(40);
@@ -144,7 +179,7 @@ describe('a session', () => {
     const text = 'A document of some length, in which only one word is different. '.repeat(3);
     const edited = `${text.slice(0, 95)}changed${text.slice(95)}`;
     const previews = async (options: SessionOptions, page?: number, spoil?: () => void) => {
-      const { engine, session } = start({ previewMs: 0, ...options });
+      const { engine, session } = start({ previewMs: -Infinity, ...options });
       await pdf(session, files(text));
       if (spoil) engine._texlive_finish = spoil;
       const seen: { text: string; pages: number; at: number }[] = [];

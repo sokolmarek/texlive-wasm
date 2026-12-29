@@ -94,9 +94,29 @@ describe('files of an engine', () => {
     const f = e.file('0123456789');
     e.store.getSize(f);
     expect(e.store.seenUpTo(f)).toBeNull();
-    e.store.sizeMatters = true;
+    e.store.sizeAsked = 1;
     e.store.getSize(f);
     expect(e.store.take().seen.get(f)).toEqual({ upTo: 0, end: true });
+  });
+
+  it('knows a test for existence, except where LaTeX compares two sizes', () => {
+    const e = engine();
+    const f = e.file('0123456789');
+    e.store.sizeAsked = 2;
+    e.store.getSize(f);
+    expect(e.store.seenUpTo(f)).toBeNull();
+    e.store.rivals.add(f);
+    e.store.getSize(f);
+    expect(e.store.take().seen.get(f)).toEqual({ upTo: 0, end: true });
+  });
+
+  it('ends one read at a stop, and gives everything all the same', () => {
+    const e = engine();
+    const f = e.file('0123456789');
+    e.store.stopAt(f, 4);
+    expect([e.read(f, 8), e.read(f, 8, 4)]).toEqual(['0123', '456789']);
+    e.store.forgetStops();
+    expect(e.read(f, 8)).toBe('01234567');
   });
 });
 

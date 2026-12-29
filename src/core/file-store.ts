@@ -40,13 +40,17 @@ export class FileStore {
   private readonly tree = new Map<number, Uint8Array>();
   private project = new Map<number, ProjectFile>();
   private seen = new Map<number, Seen>();
+  private readonly stops = new Map<number, number>();
   /** What the file that is being created will hold. */
   private pending: { bytes: Uint8Array; project: boolean } | null = null;
   private created = 0;
   /** Every byte the engine wrote, to stop one that never ends. */
   written = 0;
-  /** While the document asks for the size of a file, which then matters. */
-  sizeMatters = false;
+  /** While somebody asks for the size of a file: 1 if it reaches the document, 2 if
+   *  LaTeX only tests whether the file is there. */
+  sizeAsked = 0;
+  /** Files whose size decides which one LaTeX takes: it compares a and a.tex. */
+  readonly rivals = new Set<number>();
 
   constructor(private readonly heap: HeapAccess) {}
 
@@ -65,6 +69,16 @@ export class FileStore {
   /** Gives a file of the project new content, unless the engine wrote to it. */
   replaceInput(file: number, bytes: Uint8Array): void {
     if (this.project.get(file)?.input) this.project.set(file, asInput(bytes));
+  }
+
+  /** Lets one read of the file end at `offset`, with fewer bytes than asked for. A
+   *  small file is in the engine as a whole otherwise, as soon as it is open. */
+  stopAt(file: number, offset: number): void {
+    this.stops.set(file, offset);
+  }
+
+  forgetStops(): void {
+    this.stops.clear();
   }
 
   /** How far the engine has read the file, or null if it has not opened it. */
@@ -117,7 +131,9 @@ export class FileStore {
 
   getSize(file: number): number {
     const f = this.project.get(file);
-    if (f?.input && this.sizeMatters) this.look(file, f, 0, true);
+    if (f?.input && (this.sizeAsked === 1 || (this.sizeAsked === 2 && this.rivals.has(file)))) {
+      this.look(file, f, 0, true);
+    }
     return f?.size ?? this.tree.get(file)?.length ?? 0;
   }
 
@@ -127,6 +143,8 @@ export class FileStore {
       const f = this.project.get(file);
       if (!f) return 0;
       bytes = f.bytes.subarray(0, f.size);
+      const stop = this.stops.get(file);
+      if (stop !== undefined && offset < stop) length = Math.min(length, stop - offset);
       // Whoever read the last byte may also know that it was the last one.
       if (f.input) this.look(file, f, offset + length, offset + length >= f.size);
     }

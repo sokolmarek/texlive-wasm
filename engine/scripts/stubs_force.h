@@ -35,6 +35,7 @@ typedef off_t off64_t;
    `int ()`, and wasm traps on a call with the wrong type. */
 void texlivecheckpoint(void);
 int texliveresuming(void);
+void texlivesizeasked(int name);
 
 #endif /* __EMSCRIPTEN__ */
 
@@ -78,6 +79,7 @@ int   kill(pid_t, int);
 /* No restore points here: a WASI host runs the engine as one command. */
 static inline void texlivecheckpoint(void) {}
 static inline int texliveresuming(void) { return 0; }
+static inline void texlivesizeasked(int name) { (void)name; }
 #ifdef __cplusplus
 }
 #endif

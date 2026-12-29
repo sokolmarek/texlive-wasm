@@ -169,9 +169,24 @@ export function slides(count) {
   return files;
 }
 
-/** `thesis9`, `micro9` or `slides20` by name, or the files of a folder. */
+/** A thesis that depends on the sizes of its files, which almost none does. */
+function sizes(chapters) {
+  const files = thesis(chapters);
+  const text =
+    'Sizes: \\pdffilesize{chapters/ch03.tex} and ' +
+    '\\ExplSyntaxOn\\file_size:n{chapters/ch04.tex}\\ExplSyntaxOff\n\n';
+  files.set('chapters/ch01.tex', files.get('chapters/ch01.tex') + text);
+  // LaTeX takes the one without an ending as soon as they are not equally long.
+  files.set('extra', 'the file without an ending ');
+  files.set('extra.tex', 'the file with a longer name');
+  files.set('chapters/ch02.tex', `${files.get('chapters/ch02.tex')}\n\\input{extra}\n`);
+  return files;
+}
+
+/** `thesis9`, `micro9`, `sizes9` or `slides20` by name, or the files of a folder. */
 export function documentOf(name) {
-  const [, kind, size] = /^(thesis|micro|slides)(\d+)$/.exec(name) ?? [];
+  const [, kind, size] = /^(thesis|micro|sizes|slides)(\d+)$/.exec(name) ?? [];
+  if (kind === 'sizes') return sizes(+size);
   if (kind === 'slides') return slides(+size);
   if (kind) return thesis(+size, { microtype: kind === 'micro' });
   const files = readdirSync(name, { recursive: true, withFileTypes: true }).filter((e) =>

@@ -1,7 +1,7 @@
 /**
  * An engine with restore points in a few lines: it copies the letters of
  * main.tex to main.pdf, one command per letter, and keeps everything it knows in
- * its memory, as the real one does. `\` reads other.tex, `!` ends with exit code 1,
+ * its memory, as the real one does. `\` includes other.tex, `!` ends with exit code 1,
  * `*` prints without end. A page has ten letters.
  */
 import type { SessionModule } from '../src/core/session';
@@ -11,9 +11,11 @@ const PAGES = 64;
 const HASHES = PAGE;
 const UNUSED = 3 * PAGE;
 const STRINGS = 4 * PAGE;
-/** Position in the text, length of the output, sum of all letters. */
+/** Position in the text, length of the output, sum of all letters, position in
+ *  other.tex plus one. Then from where to where each of the buffers goes. */
 const STATE = 8 * PAGE;
 const BUFFER = 9 * PAGE;
+const BLOCKS = [10 * PAGE, 11 * PAGE];
 
 export class Exit {
   constructor(readonly status: number) {}
@@ -35,7 +37,11 @@ interface Handler {
   write(f: number, from: number, n: number, at: number): number;
 }
 
-export function createRestoreEngine(print: (line: string) => void = () => {}): RestoreEngine {
+/** `block` is how many letters it reads at once. */
+export function createRestoreEngine(
+  print: (line: string) => void = () => {},
+  block = 1,
+): RestoreEngine {
   const HEAPU8 = new Uint8Array(PAGES * PAGE);
   const words = new Int32Array(HEAPU8.buffer);
   const dirs = new Set(['/']);
@@ -48,10 +54,17 @@ export function createRestoreEngine(print: (line: string) => void = () => {}): R
     return new TextDecoder().decode(HEAPU8.slice(at, end));
   };
   const node = (name: string) => nodes.get(`${cwd}/${name}`);
-  const letter = (name: string, at: number): string => {
+  const letter = (name: 'main.tex' | 'other.tex', at: number): string => {
     const file = node(name);
     if (file === undefined) return '';
-    return files().read(file, BUFFER, 1, at) ? String.fromCharCode(HEAPU8[BUFFER]!) : '';
+    const which = name === 'main.tex' ? 0 : 1;
+    const range = STATE / 4 + 4 + 2 * which;
+    if (at < words[range]! || at >= words[range + 1]!) {
+      words[range] = at;
+      words[range + 1] = at + files().read(file, BLOCKS[which]!, block, at);
+    }
+    const found = at < words[range + 1]!;
+    return found ? String.fromCharCode(HEAPU8[BLOCKS[which]! + at - words[range]!]!) : '';
   };
   const put = (text: string) => {
     let file = node('main.pdf');
@@ -70,12 +83,16 @@ export function createRestoreEngine(print: (line: string) => void = () => {}): R
       const position = words[STATE / 4]!;
       engine.onCommand?.(position);
       engine.commands++;
-      const c = letter('main.tex', position);
-      words[STATE / 4] = position + 1;
+      const inner = words[STATE / 4 + 3]!;
+      const included = inner ? letter('other.tex', inner - 1) : '';
+      words[STATE / 4 + 3] = included ? inner + 1 : 0;
+      const c = included || letter('main.tex', position);
+      if (!included) words[STATE / 4] = position + 1;
       if (c === '') break;
       if (c === '!') throw new Exit(1);
       if (c === '*') for (;;) put('*');
-      put(c === '\\' ? letter('other.tex', 0) : c);
+      if (c === '\\' && !included) words[STATE / 4 + 3] = 1;
+      else put(c);
       words[STATE / 4 + 2] = (words[STATE / 4 + 2]! * 31 + c.charCodeAt(0)) | 0;
     }
     put(`[${words[STATE / 4 + 2]}]`);

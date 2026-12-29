@@ -11,6 +11,7 @@
 #include <emscripten/heap.h>
 #include <emscripten/stack.h>
 #include <stdint.h>
+#include <string.h>
 
 /* From the js-library: takes a copy if it is time to, and returns after how many
  * commands it wants to be asked again. */
@@ -25,12 +26,26 @@ void texlivecheckpoint(void) {
 
 int texliveresuming(void) { return resuming; }
 
+extern __attribute__((weak)) unsigned char *strpool;
+extern __attribute__((weak)) int *strstart;
+
+/* LaTeX tests whether a file is there by asking for its size, on every \\input. It
+ * drops the answer, and has a private name for the primitive: \\__file_size:n. */
+static const char TEST[] = "__file_size:n";
+static int only_a_test;
+
+void texlivesizeasked(int name) {
+  int length = name ? strstart[name + 1] - strstart[name] : 0;
+  only_a_test = length == sizeof TEST - 1 && !memcmp(strpool + strstart[name], TEST, length);
+}
+
 /* \\pdffilesize. The host is asked for the size of a file whenever one is looked for,
- * and has to know when the answer reaches the document. Linked with --wrap. */
-extern void texlive_size_matters_js(int yes);
+ * and has to know when the answer reaches the document (1), or only LaTeX (2).
+ * Linked with --wrap. */
+extern void texlive_size_matters_js(int how);
 __attribute__((weak)) void __real_getfilesize(int name) { (void)name; }
 void __wrap_getfilesize(int name) {
-  texlive_size_matters_js(1);
+  texlive_size_matters_js(only_a_test ? 2 : 1);
   __real_getfilesize(name);
   texlive_size_matters_js(0);
 }
