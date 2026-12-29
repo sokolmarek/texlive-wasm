@@ -39,3 +39,67 @@ export function formatProblems(log, latex) {
   if (log.includes('Fatal error occurred')) problems.push('fatal error in the log');
   return problems;
 }
+
+/** Where a bundle has the format of an engine. */
+export const FORMATS = {
+  pdflatex: 'web2c/pdftex/pdflatex.fmt',
+  xelatex: 'web2c/xetex/xelatex.fmt',
+  lualatex: 'web2c/luatex/lualatex.fmt',
+};
+
+/**
+ * The log of an engine that only starts and stops. `create` makes the engine, and `files`
+ * are those of a bundle by path. A format is a dump of memory, so nothing but a run tells
+ * what is in it.
+ */
+export async function logOfStart(create, engine, files) {
+  const lines = [];
+  const { FS, callMain } = await create({
+    noInitialRun: true,
+    thisProgram: `/bin/${engine}`,
+    print: (line) => lines.push(line),
+    printErr: (line) => lines.push(line),
+  });
+  const T = '/texmf-dist';
+  const write = (path, body) => {
+    for (let end = path.indexOf('/', 1); end > 0; end = path.indexOf('/', end + 1)) {
+      try {
+        FS.mkdir(path.slice(0, end));
+      } catch {
+        // It is there.
+      }
+    }
+    FS.writeFile(path, body);
+  };
+  for (const [path, body] of files) {
+    // Most of a bundle, and nothing is typeset.
+    if (!path.startsWith('fonts/')) write(`${T}/${path}`, body);
+  }
+  write(`/bin/${engine}`, new Uint8Array());
+  // luaotfload stops when it has no folder for its cache.
+  write('/tmp/texmf-var/empty', new Uint8Array());
+  write('/project/main.tex', '\\csname @@end\\endcsname\n');
+  FS.chdir('/project');
+  let code;
+  try {
+    code = callMain([
+      '-interaction=nonstopmode',
+      ...(engine === 'xelatex' ? ['-no-pdf'] : []),
+      `-fmt=${T}/${FORMATS[engine]}`,
+      ...Object.entries({
+        TEXMFCNF: `${T}/web2c`,
+        TEXMF: T,
+        TEXMFDIST: T,
+        TEXMFVAR: '/tmp/texmf-var',
+        TEXMFCACHE: '/tmp/texmf-var',
+        TEXINPUTS: `.;${T}/tex//`,
+        LUAINPUTS: `${T}/tex//;${T}/scripts//`,
+      }).map(([key, value]) => `-cnf-line=${key}=${value}`),
+      'main.tex',
+    ]);
+  } catch (error) {
+    code = error?.status ?? String(error);
+  }
+  if (code !== 0) throw new Error(`${engine} stops with ${code}: ${lines.slice(-3).join(' | ')}`);
+  return Buffer.from(FS.readFile('/project/main.log')).toString();
+}

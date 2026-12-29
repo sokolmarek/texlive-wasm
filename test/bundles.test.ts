@@ -364,6 +364,79 @@ describe('a font with the metric of another one', () => {
   });
 });
 
+describe('the format in a bundle', () => {
+  /** An engine whose log is what its format says. */
+  const ENGINE = `export default async () => {
+    const files = new Map();
+    return {
+      FS: {
+        mkdir() {},
+        chdir() {},
+        writeFile: (path, body) => files.set(path, body),
+        readFile: (path) => files.get(path),
+      },
+      callMain(options) {
+        const format = options.find((option) => option.startsWith('-fmt=')).slice(5);
+        files.set('/project/main.log', files.get(format));
+        process.exitCode = 0;
+        return Buffer.from(files.get(format)).includes('stop') ? 1 : 0;
+      },
+    };
+  };`;
+  const FORMATS = {
+    pdflatex: 'web2c/pdftex/pdflatex.fmt',
+    xelatex: 'web2c/xetex/xelatex.fmt',
+    lualatex: 'web2c/luatex/lualatex.fmt',
+  };
+  const LATEX = '\\edef\\fmtversion {2023-11-01}\n\\def\\patch@level{1}\n';
+  const STABLE = 'LaTeX2e <2023-11-01> patch level 1\n';
+  const DEVELOPMENT = 'LaTeX2e <2024-06-01> pre-release-0 (develop branch)\n';
+
+  /** What the validation says to a bundle with these formats, line by line. */
+  function validated(formats: Partial<typeof FORMATS>, engines = Object.keys(FORMATS)) {
+    const root = folder({
+      'package.json': '{"type":"module"}',
+      ...Object.fromEntries(engines.map((name) => [`${name}/emscripten/${name}.js`, ENGINE])),
+    });
+    writeFileSync(
+      join(root, 'texmf.tar.gz'),
+      gzipSync(
+        buildTar([
+          ...BUNDLE_FILES.map((file) => ({ path: `texmf/licenses/${file}`, content: 'a' })),
+          { path: 'texmf/tex/latex/base/latex.ltx', content: LATEX },
+          ...Object.entries(formats).map(([engine, content]) => ({
+            path: `texmf/${FORMATS[engine as keyof typeof FORMATS]}`,
+            content,
+          })),
+        ]),
+      ),
+    );
+    const { status, output } = run('validate-artifacts.mjs', root);
+    // There is no real engine in the folder.
+    expect(status).toBe(1);
+    return output.split('\n').filter((line) => line.includes('texmf.tar.gz'));
+  }
+
+  it('is started by its engine, and is of the same LaTeX as the packages', () => {
+    const all = { pdflatex: STABLE, xelatex: STABLE, lualatex: STABLE };
+    expect(validated(all)).toEqual([expect.stringMatching(/^ok {4}texmf\.tar\.gz /)]);
+    for (const [engine, format] of Object.entries(FORMATS)) {
+      expect(validated({ ...all, [engine]: DEVELOPMENT }), engine).toEqual([
+        `FAIL  texmf.tar.gz: ${format}: a development version: ${DEVELOPMENT.trim()}`,
+      ]);
+    }
+  });
+
+  it('is not taken for good when it cannot be started', () => {
+    expect(validated({ xelatex: `${STABLE}stop` })).toEqual([
+      'FAIL  texmf.tar.gz: web2c/xetex/xelatex.fmt: xelatex stops with 1: ',
+    ]);
+    expect(validated({ lualatex: STABLE }, ['pdflatex'])).toEqual([
+      'FAIL  texmf.tar.gz: has web2c/luatex/lualatex.fmt, but not the lualatex.js to check it with',
+    ]);
+  });
+});
+
 describe('the archive of an engine', () => {
   const version = `v${JSON.parse(readFileSync(join(SCRIPTS, '../package.json'), 'utf8')).version}`;
   const lsTree = spawnSync('git', ['ls-tree', 'HEAD', '../vendor/texlive-source'], {
