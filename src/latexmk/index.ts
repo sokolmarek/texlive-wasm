@@ -300,14 +300,16 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
         if (pass > 1 || !last) break;
         // An old table of contents can use a command that the document no longer has.
         // The caller would keep its state after an error, and never get out of it. The
-        // same file can lie in its folder, under a name that nobody else gives to one.
-        sources = new Map(
-          [...given].filter(([path]) => {
-            const ofTex = path.endsWith('.aux') || path.startsWith(`${base}.`);
-            const made = ofTools.has(path) || (ofTex && last.files.has(path));
-            return !(made && isKept(path));
-          }),
-        );
+        // same file can lie in its folder. The state does not have it if it came out as
+        // the caller gave it, or if the document does without that list just now.
+        const made = new Set([
+          ...ofTools.keys(),
+          ...writtenByTex(given, base),
+          ...writtenByTex(last.files, base),
+          // Under a name that nobody else gives to one.
+          ...[...last.files.keys()].filter((p) => p.endsWith('.aux') || p.startsWith(`${base}.`)),
+        ]);
+        sources = new Map([...given].filter(([path]) => !(made.has(path) && isKept(path))));
         outputs.clear();
         lastBib = null;
         lastIdx = null;
@@ -492,6 +494,23 @@ function embeddedFiles(files: FileInput[], jobname: string): Set<string> {
       // TeX adds the ending when there is none.
       const full = /\.[^/]*$/.test(path) ? path : `${path}.tex`;
       names.add(safeRelativePath(full) ?? full);
+    }
+  }
+  return names;
+}
+
+/**
+ * The files that TeX wrote for this document and reads again, as the .aux files name
+ * them. By its name alone, main.csv or an .aux file could also be one of the user.
+ */
+function writtenByTex(files: Files, jobname: string): Set<string> {
+  const names = new Set([`${jobname}.aux`]);
+  // This also visits the names that are added on the way.
+  for (const path of names) {
+    if (!path.endsWith('.aux')) continue;
+    const lines = bytesToString(files.get(path)).matchAll(/^\\@(input|writefile)\{([^}]*)\}/gm);
+    for (const [, command, name] of lines) {
+      names.add(command === 'input' ? name! : `${jobname}.${name}`);
     }
   }
   return names;

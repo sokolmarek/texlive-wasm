@@ -54,7 +54,7 @@ function typeset(files: Texts, wrote: Texts): number {
   });
   const toAux = (text: string) => [
     ...all(text, 'cite').map((key) => `\\citation{${key}}`),
-    ...all(text, 'entry').map((entry) => `\\entry{${entry}}`),
+    ...all(text, 'entry').map((entry) => `\\@writefile{toc}{${entry}}`),
   ];
   const aux = [`\\bibcite{${all(read('main.bbl'), 'bibitem')}}`, ...toAux(main)];
   const body = main

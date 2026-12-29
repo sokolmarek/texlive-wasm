@@ -212,6 +212,29 @@ describe('a state that does not fit the document any more', () => {
     }
   });
 
+  it.each([
+    ['that came out the same', '\\mOld', '\\list{toc}'],
+    ['of a list that was not wanted for a while', '\\mNew', ''],
+  ])('is given up together with files in the folder %s', async (_name, macro, lists) => {
+    const compile = setup();
+    const main = (macro: string, list: string): Folder => ({
+      'main.tex': `\\def${macro}{}${list}\\include{one}\\input{main.csv}\\input{other.aux}`,
+      'one.tex': `\\entry{${macro}}`,
+      // Of the user, whatever they are called.
+      'main.csv': 'data',
+      'other.aux': 'labels of another document',
+    });
+    const list = '\\list{toc}';
+    const first = await compile(main('\\mOld', list));
+    const left = Object.fromEntries([...first.state!.files].map(([path, b]) => [path, text(b)!]));
+    const { state } = await compile({ ...main(macro, lists), ...left });
+    expect(state!.files.has('main.toc')).toBe(false);
+    const result = await compile({ ...main('\\mNew', list), ...left }, state);
+    const whole = await compile(main('\\mNew', list));
+    expect(result).toMatchObject({ success: true, pdf: whole.pdf });
+    expect(result.pdf).toContain('data');
+  });
+
   it('is given up together with what a tool left in the folder', async () => {
     const compile = setup();
     const { state } = await compile({ 'main.tex': 'text' });
