@@ -60,6 +60,7 @@ const M = await mod.default({
 walk(M.FS, TEXMF, '/texmf-dist');
 mkdirP(M.FS, '/etc/fonts');
 mkdirP(M.FS, '/tmp/fontcache');
+mkdirP(M.FS, '/tmp/texmf-var');
 M.FS.writeFile('/etc/fonts/fonts.conf', FONTS_CONF);
 mkdirP(M.FS, '/usr/local/etc/fonts');
 M.FS.writeFile('/usr/local/etc/fonts/fonts.conf', FONTS_CONF);
@@ -85,6 +86,9 @@ try {
     `-cnf-line=ENCFONTS=${T}/fonts/enc//`,
     `-cnf-line=LUAINPUTS=${T}/tex/luatex//;${T}/scripts//;${T}/tex//`,
     `-cnf-line=CLUAINPUTS=${T}/tex/luatex//;.`,
+    // Without a cache to write to luaotfload stops, and no font loads.
+    '-cnf-line=TEXMFVAR=/tmp/texmf-var',
+    '-cnf-line=TEXMFCACHE=/tmp/texmf-var',
     'hello.tex',
   ]);
 } catch (e) { exitCode = e?.status ?? -1; }
@@ -116,6 +120,11 @@ if (M.FS.analyzePath('/project/hello.log').exists) {
 if (M.FS.analyzePath('/project/hello.pdf').exists) {
   const pdf = M.FS.readFile('/project/hello.pdf');
   writeFileSync(join(REPO_ROOT, 'hello-from-wasm-lualatex.pdf'), pdf);
+  // TeX writes a PDF file after an error too, for example without any font.
+  if (exitCode !== 0) {
+    console.error(`✗ a PDF of ${pdf.length} bytes, but with errors`);
+    process.exit(1);
+  }
   console.log(`✓ PDF: ${pdf.length} bytes → hello-from-wasm-lualatex.pdf`);
   process.exit(0);
 } else {
