@@ -111,8 +111,7 @@ tier loaded and prints every long-tail fetch.
 ## Memory budget
 
 A live engine worker costs roughly *(TDS bytes loaded) + (wasm heap)*. With
-the core bundle (~45–70 MB raw depending on engine) instead of the full tree
-(~260 MB), one worker stays comfortably inside WKWebView limits. Rules of
+the core bundle (~70 MB raw) instead of the full tree (~490 MB), one worker stays comfortably inside WKWebView limits. Rules of
 thumb:
 
 - `maxLiveEngines: 1` on phones; 2 on tablets at most.
@@ -183,7 +182,7 @@ handles are unusable after a kill — recreate them lazily via the manager.
 
 ## App size
 
-Engines (~11 MB total) + core bundles (~15 MB gz each, share the TDS source)
-in the webview assets, full tree (~100 MB gz unpacked to ~260 MB) as a
-resource: plan for a 130–150 MB installed app. Trim `bundle.resources` to
-the engines you actually expose if that is too much.
+Engines (~11 MB total) + core bundles (~29 MB gz each) in the webview assets.
+That is enough for most theses, papers and slides. The full tree as a resource
+adds 138 MB for pdfLaTeX (`texmf-pdflatex.tar.gz`) or 190 MB for every engine; an
+app can also download it when a document needs a package that the core lacks.

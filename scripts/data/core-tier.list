@@ -1,5 +1,5 @@
 # TDS paths included in the "core" tier (preloaded into BundleFS on every
-# engine init). Aim to cover the most common ~80% of documents:
+# engine init). A line with ! takes away again. Aim to cover the most common ~80% of documents:
 # - LaTeX base + tools
 # - amsmath / amsfonts / amssymb
 # - hyperref, url
@@ -23,7 +23,7 @@ tex/latex/graphics-def/**
 tex/latex/oberdiek/**
 tex/latex/pdftex-def/**
 tex/latex/etoolbox/**
-tex/latex/xkeyval/**
+tex/*/xkeyval/**
 tex/latex/koma-script/**
 tex/latex/l3kernel/**
 tex/latex/l3packages/**
@@ -63,6 +63,106 @@ tex/generic/babel-english/**
 tex/generic/hyph-utf8/**
 tex/generic/iftex/**
 
+# What theses, papers and slides load, with all that these packages load themselves.
+# Together 5 MB compressed, so that most documents compile without a download.
+# circuitikz and acmart (for Libertine) are left out for their size.
+tex/generic/pgf/**
+tex/generic/pgfplots/**
+tex/generic/xstring/**
+tex/*/tracklang/**
+tex/latex/acronym/**
+tex/latex/adjustbox/**
+tex/latex/algorithm2e/**
+tex/latex/algorithmicx/**
+tex/latex/algorithms/**
+tex/latex/appendix/**
+tex/latex/arydshln/**
+tex/latex/beamer/**
+tex/latex/beamertheme-metropolis/**
+tex/latex/biblatex/**
+tex/latex/biblatex-ieee/**
+tex/latex/bigfoot/**
+tex/latex/blindtext/**
+tex/latex/booktabs/**
+tex/latex/cancel/**
+tex/latex/caption/**
+tex/latex/chemgreek/**
+tex/latex/cleveref/**
+tex/latex/collectbox/**
+tex/latex/colortbl/**
+tex/latex/comment/**
+tex/latex/csquotes/**
+tex/latex/datatool/**
+tex/latex/enumitem/**
+tex/latex/environ/**
+tex/latex/eso-pic/**
+tex/latex/exam/**
+tex/latex/fancyhdr/**
+tex/latex/fancyvrb/**
+tex/latex/float/**
+tex/latex/footmisc/**
+tex/latex/fp/**
+tex/latex/glossaries/**
+tex/latex/grfext/**
+tex/latex/ifoddpage/**
+tex/latex/jknapltx/**
+tex/latex/lipsum/**
+tex/latex/listings/**
+tex/latex/listingsutf8/**
+tex/latex/lm/**
+tex/latex/logreq/**
+tex/latex/makecell/**
+tex/latex/marvosym/**
+tex/latex/mathtools/**
+tex/latex/memoir/**
+tex/latex/mfirstuc/**
+tex/latex/mhchem/**
+tex/latex/microtype/**
+tex/latex/moderncv/**
+tex/latex/multirow/**
+tex/latex/natbib/**
+tex/latex/nomencl/**
+tex/latex/parskip/**
+tex/latex/pdfcol/**
+tex/latex/pdflscape/**
+tex/latex/pdfpages/**
+tex/latex/pgf/**
+tex/latex/pgfopts/**
+tex/latex/pgfplots/**
+tex/latex/physics/**
+tex/latex/preview/**
+tex/latex/relsize/**
+tex/latex/setspace/**
+tex/latex/siunitx/**
+tex/latex/standalone/**
+tex/latex/stmaryrd/**
+tex/latex/subfig/**
+tex/latex/subfigure/**
+tex/latex/substr/**
+tex/latex/supertabular/**
+tex/latex/tabularray/**
+tex/latex/tcolorbox/**
+tex/latex/textcase/**
+tex/latex/threeparttable/**
+tex/latex/tikzfill/**
+tex/latex/titlesec/**
+tex/latex/tocbibind/**
+tex/latex/tocloft/**
+tex/latex/todonotes/**
+tex/latex/translations/**
+tex/latex/translator/**
+tex/latex/trimspaces/**
+tex/latex/units/**
+tex/latex/varwidth/**
+tex/latex/wasysym/**
+tex/latex/wrapfig/**
+tex/latex/xcolor/**
+tex/latex/xfor/**
+tex/latex/xpatch/**
+tex/latex/xurl/**
+# Two megabytes of safety phrases.
+!tex/latex/mhchem/hpstatement*/**
+
 # Format-building inputs.
 tex/plain/**
 
@@ -70,6 +170,7 @@ tex/plain/**
 # REQUIRED — without them pdfTeX dies at PDF finalization.
 fonts/tfm/public/cm/**
 fonts/tfm/public/amsfonts/**
+fonts/tfm/public/latex-fonts/**
 fonts/tfm/public/lm/**
 fonts/vf/public/lm/**
 fonts/map/dvips/cm/**

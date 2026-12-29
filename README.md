@@ -23,16 +23,16 @@ engines, compiled client-side, no server.
 Built against [TeX Live 2026](https://www.tug.org/texlive/) (`branch2026`,
 commit `fb61589266`):
 
-| Engine          | Artifact                  | Size    | Status                                                                |
-| --------------- | ------------------------- | ------- | --------------------------------------------------------------------- |
-| pdfLaTeX        | `pdflatex.wasm`           | 1.7 MB  | compiles books of hundreds of pages, and [goes on from an edit](#fast-recompiles) |
-| XeLaTeX         | `xelatex.wasm`            | 2.8 MB  | compiles, with xdvipdfmx for the PDF; ICU 78.2 wired                  |
-| LuaLaTeX        | `lualatex.wasm`           | 4.8 MB  | LuaHBTeX 1.24.0 compiles, with the fonts of luaotfload                |
-| BibTeXu         | `bibtexu.wasm`            | 877 KB  | runs; needs the ICU data (`icuDataUrl`)                               |
-| biber           | `biber.wasm` (+14 MB VFS) | 9.1 MB  | biber 2.19 on Perl 5.42 — `.bbl` output byte-identical to native      |
-| xdvipdfmx       | `xdvipdfmx.wasm`          | 765 KB  | runs                                                                  |
-| makeindex       | `makeindex.wasm`          | 192 KB  | runs                                                                  |
-| pdfLaTeX (WASI) | `pdflatex.wasm` (wasi-sdk)| 2.0 MB  | **not implemented** — the artifact builds locally, but no JS runner drives it and it is not published |
+| Engine          | Artifact                   | Size   | Status                                                                                                |
+| --------------- | -------------------------- | ------ | ----------------------------------------------------------------------------------------------------- |
+| pdfLaTeX        | `pdflatex.wasm`            | 1.7 MB | compiles books of hundreds of pages, and [goes on from an edit](#fast-recompiles)                     |
+| XeLaTeX         | `xelatex.wasm`             | 2.8 MB | compiles, with xdvipdfmx for the PDF; ICU 78.2 wired                                                  |
+| LuaLaTeX        | `lualatex.wasm`            | 4.8 MB | LuaHBTeX 1.24.0 compiles, with the fonts of luaotfload                                                |
+| BibTeXu         | `bibtexu.wasm`             | 877 KB | runs; needs the ICU data (`icuDataUrl`)                                                               |
+| biber           | `biber.wasm` (+14 MB VFS)  | 9.1 MB | biber 2.19 on Perl 5.42 — `.bbl` output byte-identical to native                                      |
+| xdvipdfmx       | `xdvipdfmx.wasm`           | 765 KB | runs                                                                                                  |
+| makeindex       | `makeindex.wasm`           | 192 KB | runs                                                                                                  |
+| pdfLaTeX (WASI) | `pdflatex.wasm` (wasi-sdk) | 2.0 MB | **not implemented** — the artifact builds locally, but no JS runner drives it and it is not published |
 
 SyncTeX is built into every engine. The JS parser in `src/synctex/`
 currently extracts the input-file list only; `forward()` and `reverse()`
@@ -63,12 +63,12 @@ npx @typeward/texlive-wasm download-assets --assets pdflatex-emscripten,icudt78l
 
 The TeX tree comes in several bundles, so that an app loads no more than it needs:
 
-| Bundle                             | Size   | What is in it                                             |
-| ---------------------------------- | ------ | --------------------------------------------------------- |
-| `texmf-core-<engine>.tar.gz`       | 25 MB  | LaTeX, common packages, the format                        |
-| `texmf-languages-pdflatex.tar.gz`  | 7 MB   | babel files, fonts and bibliography styles for languages other than English |
-| `texmf-pdflatex.tar.gz`            | 138 MB | all that pdfLaTeX, BibTeX and makeindex can read          |
-| `texmf.tar.gz`                     | 190 MB | everything, for every engine                              |
+| Bundle                            | Size        | What is in it                                                               |
+| --------------------------------- | ----------- | --------------------------------------------------------------------------- |
+| `texmf-core-<engine>.tar.gz`      | 29 to 37 MB | LaTeX, the packages that most documents load, the format                    |
+| `texmf-languages-pdflatex.tar.gz` | 7 MB        | babel files, fonts and bibliography styles for languages other than English |
+| `texmf-pdflatex.tar.gz`           | 138 MB      | all that pdfLaTeX, BibTeX and makeindex can read                            |
+| `texmf.tar.gz`                    | 190 MB      | everything, for every engine                                                |
 
 The last two contain the ones before them. Without `--assets` the CLI skips
 `texmf-pdflatex` and `texmf-languages-pdflatex`, because `texmf` has their files.
@@ -230,7 +230,10 @@ const r = await engine.run({
   // The pages that are done, long before the whole document is.
   previewPage: pageOnScreen,
   onPreview: ({ pdf, pages }) => show(pdf, pages),
-  onProgress: ({ output, pages }) => { log += output; done = pages; },
+  onProgress: ({ output, pages }) => {
+    log += output;
+    done = pages;
+  },
   signal: controller.signal,
 });
 r.reused; // 0 to 1: the share of the work that was taken over
@@ -239,12 +242,12 @@ r.reused; // 0 to 1: the share of the work that was taken over
 One pass over a book of 275 pages with 58 TikZ pictures and 174 numbered equations,
 on a mid-range Android tablet and on a desktop:
 
-|                                       | Tablet | Desktop |
-| ------------------------------------- | ------ | ------- |
-| every page from the start             | 32 s   | 10 s    |
-| edit in the middle: the edited page   | 1.9 s  | 0.2 s   |
-| edit in the middle: the whole book    | 18 s   | 5.8 s   |
-| edit near the end: the whole book     | 6 s    | 1 s     |
+|                                     | Tablet | Desktop |
+| ----------------------------------- | ------ | ------- |
+| every page from the start           | 32 s   | 10 s    |
+| edit in the middle: the edited page | 1.9 s  | 0.2 s   |
+| edit in the middle: the whole book  | 18 s   | 5.8 s   |
+| edit near the end: the whole book   | 6 s    | 1 s     |
 
 - `EngineConfig.restorePoints` sets the memory for it (default 160 MB), or turns
   it off.
@@ -327,16 +330,16 @@ installer is fully offline. See [`examples/tauri/README.md`](./examples/tauri/RE
 
 ```ts
 import {
-  createEngine,            // low-level: createEngine(id, config) → run({ args, files })
+  createEngine, // low-level: createEngine(id, config) → run({ args, files })
   PdfLatex,
   XeLatex,
   LuaLatex,
   Bibtexu,
   Makeindex,
   Xdvipdfmx,
-  latexmk,                 // multi-pass driver
-  createSynctex,           // JS parser for .synctex(.gz) — file list today, lookups in Phase 4
-  loadManifest,            // tex-packages.json reader
+  latexmk, // multi-pass driver
+  createSynctex, // JS parser for .synctex(.gz) — file list today, lookups in Phase 4
+  loadManifest, // tex-packages.json reader
 } from '@typeward/texlive-wasm';
 
 import { withTauriFs, createTauriFs, isTauri } from '@typeward/texlive-wasm/tauri';

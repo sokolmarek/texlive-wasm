@@ -210,6 +210,8 @@ jobs:
           # The only engine with an engine-tier list so far, for tablet apps.
           node scripts/pack-tds.mjs --tier full --engine pdflatex --no-brotli
           node scripts/pack-tds.mjs --tier languages --engine pdflatex --no-brotli
+          # A thesis has to compile from the small bundles alone, without a download.
+          node scripts/smoke-packages.mjs core languages
           ls -la engine-artifacts/*.tar.gz
 
       - name: upload TDS bundles
