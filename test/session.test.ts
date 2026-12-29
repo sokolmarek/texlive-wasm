@@ -207,6 +207,34 @@ describe('a session', () => {
     );
   });
 
+  it('keeps nothing of a run when restore points are off, however it ended', async () => {
+    const { engine, session } = start({ maxBytes: 0, previewMs: -Infinity });
+    const text = 'word '.repeat(40);
+    await pdf(session, files(text));
+    const { size } = session;
+    let previews = 0;
+    for (const word of ['one', 'two', 'three']) {
+      const edited = files(`${text}${word} ${text}`);
+      await session.run({
+        args: ['main.tex'],
+        files: edited,
+        preview: { show: () => void previews++ },
+      });
+      expect(session.size).toBe(size);
+      engine.onCommand = (position) => {
+        if (position < 100) return;
+        engine.onCommand = undefined;
+        session.cancel();
+        const until = performance.now() + 120;
+        while (performance.now() < until);
+      };
+      await expect(pdf(session, edited)).rejects.toMatchObject({ name: 'EngineCancelledError' });
+      expect(session.size).toBe(size);
+      expect((await pdf(session, edited)).reused).toBe(0);
+    }
+    expect(previews).toBe(3);
+  });
+
   describe('previews', () => {
     const text = 'A document of some length, in which only one word is different. '.repeat(3);
     const edited = `${text.slice(0, 95)}changed${text.slice(95)}`;

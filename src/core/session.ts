@@ -63,7 +63,7 @@ interface Point {
 }
 
 export interface SessionOptions {
-  /** Memory that the restore points may take. 0 turns them off. */
+  /** Memory that the restore points may take. 0 turns them off, and no run leaves any. */
   maxBytes?: number;
   /** Aim at one restore point per this many milliseconds. */
   gapMs?: number;
@@ -207,6 +207,11 @@ export class Session {
     module.texliveSizeMatters = (how) => void (files.sizeAsked = how);
   }
 
+  /** Whether there is something to go on from in the next run. */
+  private get remembers(): boolean {
+    return this.options.maxBytes !== 0;
+  }
+
   private get previewMs(): number {
     return this.options.previewMs ?? 1000;
   }
@@ -319,7 +324,7 @@ export class Session {
           this.began += performance.now() - paused;
           m.stackRestore(this.pausedAt);
           if (this.cancelled) {
-            this.points.push(this.copy(paused - this.began, this.pausedAt));
+            if (this.remembers) this.points.push(this.copy(paused - this.began, this.pausedAt));
             throw new CancelledError('the run was cancelled');
           }
           start = goOn;
@@ -360,7 +365,7 @@ export class Session {
       this.pausedAt = stack;
       throw LOOK;
     }
-    if (maxBytes === 0 || (before < this.nextAt && !close)) return POLL;
+    if (!this.remembers || (before < this.nextAt && !close)) return POLL;
     this.points.push(this.copy(before - this.began, stack));
     if (this.points.length > MAX_POINTS || this.memory.size > maxBytes) this.thinOut();
     const cost = performance.now() - before;
@@ -427,7 +432,7 @@ export class Session {
     const at = before - this.began;
     const pages = m._texlive_pages!();
     const point = this.copy(at, this.pausedAt);
-    this.points.push(point);
+    if (this.remembers) this.points.push(point);
     try {
       m._texlive_finish!();
       const made = new Map<string, Uint8Array>();
@@ -440,6 +445,7 @@ export class Session {
     this.files.putBack(point.files);
     [this.stdout, this.stderr] = point.out;
     m.stackRestore(point.stack);
+    if (!this.remembers) this.memory.keepOnly([this.base!.memory]);
     this.began += performance.now() - before;
     // After an edit one is enough: what follows is on other pages.
     if (this.edited) this.preview = null;
