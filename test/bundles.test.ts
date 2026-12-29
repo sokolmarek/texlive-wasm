@@ -13,6 +13,7 @@ import * as archivesModule from '../scripts/tds/archives.mjs';
 import * as noticesModule from '../scripts/tds/notices.mjs';
 // @ts-expect-error plain JavaScript without types
 import * as programsModule from '../scripts/tds/programs.mjs';
+import { metric, type1Font } from './fonts';
 import { buildTar, type TarSpec } from './helpers';
 
 const tarFiles = archivesModule.tarFiles as (tar: Buffer) => Iterable<[string, Buffer]>;
@@ -37,7 +38,7 @@ const contentsOf = (archive: string) =>
   new Map(tarFiles(gunzipSync(readFileSync(archive)))) as Map<string, Buffer>;
 
 const folders: string[] = [];
-function folder(files: Record<string, string>): string {
+function folder(files: Record<string, string | Buffer>): string {
   const root = mkdtempSync(join(tmpdir(), 'bundles-'));
   folders.push(root);
   for (const [path, body] of Object.entries(files)) {
@@ -289,6 +290,72 @@ describe('the core bundle for pdfLaTeX', () => {
     });
     const metrics = [...files.keys()].filter((path) => path.endsWith('.tfm'));
     expect(metrics.sort()).toEqual(wanted.map((font) => `texmf/fonts/tfm/${font}.tfm`));
+  });
+});
+
+describe('a font with the metric of another one', () => {
+  const FONTS = 13;
+  /** A tree whose fonts are all drawn 500 wide, by the width in their metrics. */
+  const tree = (width: number) => ({
+    'texmf/tex/latex/base/article.cls': 'class',
+    'texmf/fonts/map/pdftex/updmap/pdftex.map': Array.from(
+      { length: FONTS },
+      (_, i) => `test${i} Test "Vector ReEncodeFont" <vector.enc <test.pfb`,
+    ).join('\n'),
+    'texmf/fonts/enc/dvips/base/vector.enc': '/Vector [ /.notdef /one ] def',
+    'texmf/fonts/type1/public/lm/test.pfb': type1Font({ glyphs: { one: 500 } }),
+    ...Object.fromEntries(
+      Array.from({ length: FONTS }, (_, i) => [
+        `texmf/fonts/tfm/public/lm/test${i}.tfm`,
+        metric([width]),
+      ]),
+    ),
+  });
+
+  it('stops the packing, with a list that is short', () => {
+    const pack = (width: number) => {
+      const artifacts = folder(tree(width));
+      const result = run('pack-tds.mjs', '--artifacts', artifacts, '--no-brotli');
+      return { ...result, archives: readdirSync(artifacts).filter((name) => name !== 'texmf') };
+    };
+    expect(pack(500)).toMatchObject({ status: 0, archives: ['texmf.tar.gz'] });
+    const { status, output, archives } = pack(600);
+    expect(status).toBe(1);
+    expect(archives).toEqual([]);
+    expect(output).toMatch(
+      /texmf would have wrong metrics \(13\):\n {4}test0 is drawn by test\.pfb/,
+    );
+    expect(output).toMatch(/test9 is drawn by .*\n {4}and 3 more$/m);
+  });
+
+  it('stops the release, and every bundle is named', () => {
+    const root = folder({});
+    const bundle = (name: string, files: object) =>
+      writeFileSync(
+        join(root, name),
+        gzipSync(
+          buildTar([
+            ...BUNDLE_FILES.map((file) => ({ path: `texmf/licenses/${file}`, content: 'a' })),
+            ...Object.entries(files).map(([path, content]) => ({ path, content })),
+          ]),
+        ),
+      );
+    const { 'texmf/fonts/map/pdftex/updmap/pdftex.map': _, ...withoutMap } = tree(600);
+    bundle('texmf-core-pdflatex.tar.gz', tree(500));
+    // Its font map is in the core bundle.
+    bundle('texmf-languages-pdflatex.tar.gz', withoutMap);
+    bundle('texmf.tar.gz', tree(600));
+    const { status, output } = run('validate-artifacts.mjs', root);
+    expect(status).toBe(1);
+    expect(output).toMatch(/^ok {4}texmf-core-pdflatex\.tar\.gz /m);
+    for (const name of ['texmf-languages-pdflatex', 'texmf']) {
+      expect(output).toMatch(
+        new RegExp(
+          `^FAIL {2}${name}\\.tar\\.gz: has wrong metrics \\(13\\):\n {4}test0 [^]*and 3 more$`,
+          'm',
+        ),
+      );
+    }
   });
 });
 

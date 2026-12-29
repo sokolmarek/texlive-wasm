@@ -23,7 +23,7 @@
  *
  * The archives with files for the engines (texmf*.tar.gz, biber-vfs.tar.gz) are
  * opened: no program for a computer may be in them, and those of TeX need the
- * folder licenses/.
+ * folder licenses/ and fonts whose metrics fit their outlines.
  */
 
 import {
@@ -35,12 +35,14 @@ import {
   readdirSync,
   statSync,
 } from 'node:fs';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import { tarFiles } from './tds/archives.mjs';
+import { FONT_MAP } from './tds/fonts.mjs';
 import { BUNDLE_FILES } from './tds/notices.mjs';
 import { isNative, isProgram } from './tds/programs.mjs';
+import { shortList, wrongWidths } from './tds/widths.mjs';
 
 // makeindex.wasm — the smallest engine we ship — is ~190 KB. A 64 KB floor
 // sits well below every real build while still rejecting empty, truncated or
@@ -143,11 +145,13 @@ if (failures.length > 0) {
   process.stderr.write(
     `validate-artifacts: ${failures.length} problem(s) in ${root}\n`,
   );
-  process.exit(1);
+} else {
+  process.stdout.write(
+    `validate-artifacts: ${selected.length} engine artifact(s) OK in ${root}\n`,
+  );
 }
-process.stdout.write(
-  `validate-artifacts: ${selected.length} engine artifact(s) OK in ${root}\n`,
-);
+// process.exit() would cut off what a pipe has not taken yet.
+process.exitCode = failures.length > 0 ? 1 : 0;
 
 function checkArchive(f) {
   const name = basename(f.rel);
@@ -166,12 +170,34 @@ function checkArchive(f) {
       : BUNDLE_FILES.filter((file) => !full.has(`texmf/licenses/${file}`));
     if (programs.length > 0) fail(f.rel, `has programs for a computer: ${programs.join(', ')}`);
     if (missing.length > 0) fail(f.rel, `has no licenses/${missing.join(', licenses/')}`);
-    if (programs.length + missing.length === 0) {
+    const fonts = isBiber ? [] : wrongFonts(f, entries);
+    if (fonts.length > 0) {
+      fail(f.rel, `has wrong metrics (${fonts.length}):${shortList(fonts)}`);
+    }
+    if (programs.length + missing.length + fonts.length === 0) {
       passes.push(`${f.rel} (${entries.length} files)`);
     }
   } catch (err) {
     fail(f.rel, `cannot be unpacked: ${err.message}`);
   }
+}
+
+/** The files of a bundle by their path in the TeX tree. */
+function inTree(entries) {
+  return new Map(entries.map(([path, body]) => [path.replace(/^texmf\//, ''), body]));
+}
+
+/** The fonts of a TeX bundle whose metric belongs to other outlines. */
+function wrongFonts(f, entries) {
+  const files = inTree(entries);
+  if (!files.has(FONT_MAP)) {
+    // That of the languages is in the core bundle, which they are loaded next to.
+    const core = join(dirname(f.abs), basename(f.abs).replace('-languages-', '-core-'));
+    if (core === f.abs || !existsSync(core)) return [];
+    const map = new Map(tarFiles(gunzipSync(readFileSync(core)))).get(`texmf/${FONT_MAP}`);
+    if (map) files.set(FONT_MAP, map);
+  }
+  return files.has(FONT_MAP) ? wrongWidths(files).wrong : [];
 }
 
 function checkWasm(f) {
