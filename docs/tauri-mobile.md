@@ -57,7 +57,9 @@ unpacked `texmf/` in `public/`, or the app has it twice.
 
 With pdfLaTeX alone, `texmf-pdflatex.tar.gz` is the tree without what only the
 other engines read. An app can also download it later, and hand over the files that
-a document needs with `engine.addFiles()`.
+a document needs with `engine.addFiles()`. They last as long as that engine. When a
+manager had to stop it for another one, add them again, or give them as a backend in
+`vfs` from the start.
 
 Do not unpack to `$APPDATA` at the first launch, unless reading the resources
 turns out to be slow: reading in place needs no time then, and no second copy.
@@ -173,9 +175,9 @@ without a limit means an app that does not react and a hot battery.
   passes cannot extend it. `run()` of an engine has no limit by default.
 - Pass an `AbortSignal` to let the user cancel a compile.
 - pdfLaTeX stops between two commands and its handle lives on. The other engines,
-  and a macro that never ends, can only be stopped with their worker; the handle is
-  dead then, also in a manager. When `isReady()` is false, call `manager.dispose(id)`:
-  the next run starts a new engine.
+  and a macro that never ends, can only be stopped with their worker. The handle from
+  `createEngine()` is dead then (`isReady()` is false), and you create a new one. A
+  manager does that by itself at the next run.
 - Set `maxOutputBytes`, so that a macro that prints without end stops before the
   memory is full.
 - The unpacked size of a bundle is capped (`MAX_DECOMPRESSED_BYTES`, 512 MiB), so a

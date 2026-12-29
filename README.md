@@ -79,26 +79,18 @@ Safari 16.4, or later.
 
 ### With Vite
 
-Vite needs three settings (tried with versions 5 to 8):
+Up to version 7 Vite needs one setting, or its dev server loses the worker:
 
 ```ts
 // vite.config.ts
 import { defineConfig } from 'vite';
 
-// Vite marks .tar.gz files as compressed for the transfer. The browser then unpacks them
-// before the library does, which fails.
-const headers = { 'Content-Encoding': 'identity' };
-
 export default defineConfig({
-  server: { headers },
-  preview: { headers },
-  // Up to Vite 7, whose dev server loses the worker otherwise.
   optimizeDeps: { exclude: ['@typeward/texlive-wasm'] },
 });
 ```
 
-Any other server has to send the bundles without `Content-Encoding: gzip` too. A path such as
-`/texlive-wasm/…` instead of a full URL fails in Vite's dev server.
+A path such as `/texlive-wasm/…` instead of a full URL fails in Vite's dev server.
 
 ## Engines
 
@@ -216,8 +208,11 @@ bibliography are known then, and an edit that does not change them takes one pas
 - When the first pass fails, the compile starts once more without it.
 - After an error there is no `state`. Go on with the last one.
 
+A timeout can cost the engine, because a macro that never ends stops only with it. When
+`tex.isReady()` is false, create `tex` again.
+
 `createEngineManager()` keeps several engines: it starts one on first use, keeps up to three
-(`maxLiveEngines`), and never stops one that is at work.
+(`maxLiveEngines`), never stops one that is at work, and replaces one that a timeout has stopped.
 
 ### Fast recompiles
 
@@ -258,7 +253,8 @@ Android tablet and on a desktop:
   on where this one stopped. A macro that never ends can only be stopped together with the engine;
   `isReady()` tells which of the two it was.
 - `maxOutputBytes` stops a macro that prints without end before it fills the memory.
-- `tex.addFiles()` adds packages to the tree of a running engine.
+- `tex.addFiles()` adds packages to the tree of a running engine. They last as long as the engine:
+  one that takes its place needs them again.
 - A preview is a complete PDF of the first pages. What LaTeX writes at the very end is missing in
   it, such as the transparency of TikZ.
 - XeLaTeX and LuaLaTeX always start with the first page.
@@ -423,8 +419,7 @@ The wrapper in `src/` and the command are under the [MIT licence](LICENSE). What
 - **TeX bundles:** many packages, each under its own licence: mostly the LPPL, for fonts often the
   OFL, the GUST Font License or Apache 2.0. Every bundle has the folder `texmf/licenses` with the
   texts, a `NOTICE` and a list of the added packages. If you pass a bundle on, leave that folder in
-  it. For hyphenation patterns the header of the pattern file counts: the list has no licence for
-  them, or that of a whole collection.
+  it. For hyphenation patterns the header of the pattern file counts.
 
 Some files in the bundles are under the GPL:
 

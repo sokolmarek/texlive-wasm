@@ -221,13 +221,8 @@ export function detectFormat(
   url: string | undefined,
   bytes: Uint8Array,
 ): 'gzip' | 'br' | 'raw' | null {
-  if (url) {
-    // Query strings and fragments are legal on an asset URL.
-    const path = url.split(/[?#]/)[0] ?? url;
-    if (path.endsWith('.tar.gz') || path.endsWith('.tgz')) return 'gzip';
-    if (path.endsWith('.tar.br')) return 'br';
-    if (path.endsWith('.tar')) return 'raw';
-  }
+  // The bytes come before the name. Vite and other servers send a `.gz` file with
+  // `Content-Encoding: gzip`, and what arrives then is the tar inside.
   // gzip has magic bytes 1F 8B.
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return 'gzip';
   // A plain tar has "ustar" at offset 257 of the first header block.
@@ -240,6 +235,13 @@ export function detectFormat(
     bytes[261] === 0x72 // r
   ) {
     return 'raw';
+  }
+  if (url) {
+    // Query strings and fragments are legal on an asset URL.
+    const path = url.split(/[?#]/)[0] ?? url;
+    if (path.endsWith('.tar.gz') || path.endsWith('.tgz')) return 'gzip';
+    if (path.endsWith('.tar.br')) return 'br';
+    if (path.endsWith('.tar')) return 'raw';
   }
   return null;
 }
