@@ -25,13 +25,13 @@ commit `fb61589266`):
 
 | Engine          | Artifact                  | Size    | Status                                                                |
 | --------------- | ------------------------- | ------- | --------------------------------------------------------------------- |
-| pdfLaTeX        | `pdflatex.wasm`           | 1.3 MB  | compiles `\documentclass{article}` → PDF (2.4 KB) end-to-end          |
-| XeLaTeX         | `xelatex.wasm`            | 2.8 MB  | instantiates; ICU 78.2 wired                                          |
-| LuaLaTeX        | `lualatex.wasm`           | 4.8 MB  | LuaHBTeX 1.24.0 instantiates                                          |
-| BibTeXu         | `bibtexu.wasm`            | 877 KB  | runs                                                                  |
+| pdfLaTeX        | `pdflatex.wasm`           | 1.7 MB  | compiles books of hundreds of pages, and [goes on from an edit](#fast-recompiles) |
+| XeLaTeX         | `xelatex.wasm`            | 2.8 MB  | compiles, with xdvipdfmx for the PDF; ICU 78.2 wired                  |
+| LuaLaTeX        | `lualatex.wasm`           | 4.8 MB  | LuaHBTeX 1.24.0 compiles, with the fonts of luaotfload                |
+| BibTeXu         | `bibtexu.wasm`            | 877 KB  | runs; needs the ICU data (`icuDataUrl`)                               |
 | biber           | `biber.wasm` (+14 MB VFS) | 9.1 MB  | biber 2.19 on Perl 5.42 — `.bbl` output byte-identical to native      |
-| xdvipdfmx       | `xdvipdfmx.wasm`          | 765 KB  | instantiates                                                          |
-| makeindex       | `makeindex.wasm`          | 192 KB  | instantiates                                                          |
+| xdvipdfmx       | `xdvipdfmx.wasm`          | 765 KB  | runs                                                                  |
+| makeindex       | `makeindex.wasm`          | 192 KB  | runs                                                                  |
 | pdfLaTeX (WASI) | `pdflatex.wasm` (wasi-sdk)| 2.0 MB  | **not implemented** — the artifact builds locally, but no JS runner drives it and it is not published |
 
 SyncTeX is built into every engine. The JS parser in `src/synctex/`
@@ -61,6 +61,18 @@ npx @typeward/texlive-wasm download-assets --tag v0.1.0-alpha.0 ./static/texlive
 npx @typeward/texlive-wasm download-assets --assets pdflatex-emscripten,icudt78l.dat
 ```
 
+The TeX tree comes in several bundles, so that an app loads no more than it needs:
+
+| Bundle                             | Size   | What is in it                                             |
+| ---------------------------------- | ------ | --------------------------------------------------------- |
+| `texmf-core-<engine>.tar.gz`       | 25 MB  | LaTeX, common packages, the format                        |
+| `texmf-languages-pdflatex.tar.gz`  | 7 MB   | babel files, fonts and bibliography styles for languages other than English |
+| `texmf-pdflatex.tar.gz`            | 138 MB | all that pdfLaTeX, BibTeX and makeindex can read          |
+| `texmf.tar.gz`                     | 190 MB | everything, for every engine                              |
+
+The last two contain the ones before them. Without `--assets` the CLI skips
+`texmf-pdflatex` and `texmf-languages-pdflatex`, because `texmf` has their files.
+
 The CLI looks up `https://github.com/sokolmarek/texlive-wasm/releases/download/<tag>/checksums.json`,
 verifies SHA-256 of every downloaded blob against it, and unpacks the
 `tar.gz` files into the destination.
@@ -76,7 +88,7 @@ public/texlive-wasm/
 ├── xdvipdfmx/emscripten/xdvipdfmx.{js,wasm,...}
 ├── makeindex/emscripten/makeindex.{js,wasm,...}
 ├── icudt78l.dat          # ICU locale data (for xelatex + bibtexu)
-└── texmf/                # core TDS slice (optional; ~360 MB unpacked)
+└── texmf/                # TDS tree (optional; ~490 MB unpacked for the full one)
 ```
 
 ## Version contract
@@ -200,6 +212,68 @@ const out = await latexmk({
 Apps that keep engines alive across compiles should hand latexmk the handles
 instead — see `createEngineManager` in the API surface below.
 
+Keep `out.state` and pass it as `previous` with the next compile of the same
+project. The references and the bibliography are known then, and an edit that does
+not change them takes one pass instead of three.
+
+### Fast recompiles
+
+pdfLaTeX remembers states of a compile while its handle lives. The next run goes on
+from the last state that an edit did not touch, and its result is the same as that
+of a run from the start. This needs no call of its own: keep the handle, and call
+`run()` in the same way again.
+
+```ts
+const r = await engine.run({
+  args: ['-interaction=nonstopmode', '-synctex=1', 'book.tex'],
+  files,
+  // The pages that are done, long before the whole document is.
+  previewPage: pageOnScreen,
+  onPreview: ({ pdf, pages }) => show(pdf, pages),
+  onProgress: ({ output, pages }) => { log += output; done = pages; },
+  signal: controller.signal,
+});
+r.reused; // 0 to 1: the share of the work that was taken over
+```
+
+One pass over a book of 275 pages with 58 TikZ pictures and 174 numbered equations,
+on a mid-range Android tablet and on a desktop:
+
+|                                       | Tablet | Desktop |
+| ------------------------------------- | ------ | ------- |
+| every page from the start             | 32 s   | 10 s    |
+| edit in the middle: the edited page   | 1.9 s  | 0.2 s   |
+| edit in the middle: the whole book    | 18 s   | 5.8 s   |
+| edit near the end: the whole book     | 6 s    | 1 s     |
+
+- `EngineConfig.restorePoints` sets the memory for it (default 160 MB), or turns
+  it off.
+- `signal` stops a run between two commands of TeX, and the handle stays usable: the
+  next run goes on where that one stopped. `isReady()` tells whether it did.
+- `maxOutputBytes` stops a macro that prints without end before it fills the memory.
+- `engine.addFiles()` adds packages to the tree of a running engine.
+- A preview is a complete PDF of the first pages. What LaTeX writes at the very end
+  is missing in it, such as the transparency of TikZ.
+- XeLaTeX and LuaLaTeX always start with the first page.
+
+### Languages, packages and fonts
+
+All bundles are made of TeX Live 2023: the LaTeX packages of Ubuntu 24.04
+(`scripts/fetch-tds.sh`), and what these lack from the frozen archives of TeX Live
+(`scripts/add-packages.mjs`). `scripts/data/texlive-packages.json` lists the latter
+with a digest and the licence of each: hyphenation patterns, languages, the classes
+of publishers, fonts.
+
+- To add a package, write its name into that file with the value `null`, and run
+  `npm run tds:pin`.
+- Files under a GNU licence are not added, except for the Czech and Slovak
+  hyphenation patterns. Languages whose patterns have no other licence, such as
+  Hungarian, therefore do not break words.
+- Fonts that exist only as Metafont sources (bbm, for example) do not work, because
+  nothing here can draw them. Latin Modern stands in for the T1 fonts of cm-super.
+- Cyrillic and Vietnamese come from CM Unicode, Greek from the CB fonts, all of them
+  at one design size.
+
 ### Lower level — direct argv
 
 ```ts
@@ -283,10 +357,17 @@ default for tests or unusual deployments.
 # 1. Build the engines (Docker required).
 npm run engines:build
 
-# 2. Pack release tarballs from engine-artifacts/.
+# 2. Collect the TeX tree and build the formats with those engines.
+bash scripts/fetch-tds.sh       # Docker again
+npm run tds:add
+node scripts/build-fmt.mjs && node scripts/build-xelatex-fmt.mjs && node scripts/build-lualatex-fmt.mjs
+node scripts/smoke-all.mjs
+npm run tds:pack
+
+# 3. Pack release tarballs from engine-artifacts/.
 npm run release:pack            # → release/*.tar.gz + checksums.json
 
-# 3. Tag and push; .github/workflows/release.yml uploads the archives.
+# 4. Tag and push; .github/workflows/release.yml uploads the archives.
 git tag v0.1.0-alpha.1
 git push --tags
 ```
@@ -314,6 +395,7 @@ src/                  — TypeScript wrapper library (MIT)
   tauri.ts            — Tauri entry point
 scripts/
   cli.cjs             — `npx @typeward/texlive-wasm`
+  add-packages.mjs    — languages, packages and fonts for the TeX tree
   pack-release.mjs    — bundle engine-artifacts/ into release/*.tar.gz
   ensure-assets.mjs   — used by examples
 demo/                 — Vite + SolidJS showcase site (deployed to GitHub Pages)

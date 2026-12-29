@@ -36,6 +36,9 @@ Tauri serves two different kinds of storage, and the split matters:
    - `<engine>/emscripten/<engine>.{js,wasm}` for each engine you use
    - `texmf-core-<engine>.tar.gz` — the per-engine core bundle
      (`node scripts/pack-tds.mjs --tier core --engine pdflatex`)
+   - `texmf-languages-pdflatex.tar.gz` for documents in other languages than
+     English (7 MB). Give it to the engine as a second backend:
+     `vfs: [createBundleFs({ bundleUrl: core }), createBundleFs({ bundleUrl: languages })]`
    - `icudt78l.dat` when using xelatex or bibtexu
 2. **Bundle resources (`$RESOURCE`)** — NOT fetchable by URL; reachable only
    through `@tauri-apps/plugin-fs` IPC. Put the **full TeX tree** here and
@@ -50,6 +53,10 @@ Tauri serves two different kinds of storage, and the split matters:
 // capabilities: read-only access to the tree
 { "identifier": "fs:allow-read-file", "allow": [{ "path": "$RESOURCE/texmf/**" }] }
 ```
+
+With pdfLaTeX alone, `texmf-pdflatex.tar.gz` is the tree without what only the
+other engines read. An app can also download it later, and hand over the files that
+a document needs with `engine.addFiles()`.
 
 Don't unpack to `$APPDATA` on first launch unless resource-read latency
 proves to be a problem — read-in-place has zero first-launch cost and no
@@ -109,6 +116,8 @@ the core bundle (~45–70 MB raw depending on engine) instead of the full tree
 thumb:
 
 - `maxLiveEngines: 1` on phones; 2 on tablets at most.
+- pdfLaTeX uses up to 160 MB to remember states of a compile, which is what makes
+  the next one fast. `restorePoints: { maxBytes }` lowers that.
 - Leave `persistTexmfVar` on (default): luaotfload's font database survives
   between runs instead of rebuilding for seconds each compile.
 - Leave `lazyTds` on (default): the TeX tree's bytes stay JS-side and are
@@ -134,9 +143,12 @@ but on a phone an unbounded compile is an unresponsive app and a hot battery.
   removes it. On `latexmk` the deadline covers the *whole pipeline*, so extra
   passes cannot extend it.
 - Pass an `AbortSignal` to let the user cancel a compile.
-- Enforcing either one terminates the worker, so the handle is dead
-  afterwards — recreate it via the manager (which is why runs are leased: an
-  engine cannot be evicted mid-compile).
+- pdfLaTeX stops between two commands and its handle lives on. The other engines,
+  and a macro that never ends, can only be stopped with their worker; the handle is
+  dead then. Ask `isReady()`, and recreate it via the manager (which is why runs are
+  leased: an engine cannot be evicted mid-compile).
+- Set `maxOutputBytes`, so that a macro that prints without end stops before the
+  memory is full.
 - Bundle/decompression size is capped (`MAX_DECOMPRESSED_BYTES`, 512 MB) so a
   malformed or hostile archive cannot expand without bound.
 
@@ -146,6 +158,13 @@ but on a phone an unbounded compile is an unresponsive app and a hot battery.
   every run (WKWebView has no code cache — without this every compile would
   pay a full multi-MB wasm compile). Keep handles alive across compiles;
   don't create/dispose per run.
+- After an edit pdfLaTeX goes on from the last state that the edit did not touch.
+  That only works while the arguments and the other files stay the same, so do not
+  add an option for one pass.
+- Show `onPreview`, with `previewPage` set to the page on screen: in a book of 275
+  pages the edited page is there after 2 seconds, the whole book after up to 18.
+- Keep the `.aux`, `.toc` and `.bbl` files over a restart of the app. With them the
+  first compile takes one pass instead of three.
 - The first run per worker pays the bundle unpack; later runs reuse the
   in-worker file map and mount it lazily. Expect the first compile to be
   several times slower than steady state on mobile CPUs.
@@ -156,8 +175,9 @@ but on a phone an unbounded compile is an unresponsive app and a hot battery.
 
 ## Lifecycle / background kills
 
-Compile state is transient by design (fresh engine instance per run), so a
-webview process kill loses nothing except an in-flight compile. Persist the
+Compile state is transient by design, so a webview process kill loses nothing
+except an in-flight compile and the remembered states: the next compile starts at
+the first page. Persist the
 user's document on every edit; on reload, restore it and re-run. Engine
 handles are unusable after a kill — recreate them lazily via the manager.
 
