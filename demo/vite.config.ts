@@ -82,6 +82,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // The library is linked from the folder above, with its worker.
+    fs: { allow: ['..'] },
   },
   build: {
     target: 'es2022',

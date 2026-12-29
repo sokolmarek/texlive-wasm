@@ -13,6 +13,7 @@
  *  - texlive_touch(path) creates one empty node; the handler pairs the
  *    resulting file id with the pending tar-index entry via allocFile().
  */
+#include <emscripten.h>
 #include <emscripten/wasmfs.h>
 #include <unistd.h>
 
@@ -28,6 +29,18 @@ int texlive_mount_lazy(void) {
   }
   texlive_register_lazy_backend(lazy_backend);
   return wasmfs_create_directory("/texmf-dist", 0777, lazy_backend);
+}
+
+/* Mount another folder whose bytes stay on the JS side, with the same handler.
+ * For the project: the host then sees every read and write, and can hand files
+ * in and out without a copy in the wasm heap. */
+EMSCRIPTEN_KEEPALIVE int texlive_mount(const char* path) {
+  backend_t backend = wasmfs_create_jsimpl_backend();
+  if (!backend) {
+    return -1;
+  }
+  texlive_register_lazy_backend(backend);
+  return wasmfs_create_directory(path, 0777, backend);
 }
 
 /* Create one empty file node in the lazy tree (data lives JS-side).

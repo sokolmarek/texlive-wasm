@@ -11,4 +11,7 @@ addToLibrary({
   texlive_register_lazy_backend: (backend) => {
     wasmFS$backends[backend] = Module['texliveLazyBackend'];
   },
+  // See restore-points.c. Without a host that wants copies it asks as rarely as it can.
+  texlive_checkpoint_js: (stack) => Module['texliveCheckpoint']?.(stack) ?? 0x7fffffff,
+  texlive_size_matters_js: (how) => Module['texliveSizeMatters']?.(how),
 });

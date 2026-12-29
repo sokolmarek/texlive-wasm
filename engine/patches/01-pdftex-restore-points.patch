@@ -1,0 +1,97 @@
+diff --git a/texk/web2c/Makefile.in b/texk/web2c/Makefile.in
+index 6e521191..362b1a9a 100644
+--- a/texk/web2c/Makefile.in
++++ b/texk/web2c/Makefile.in
+@@ -4729,6 +4729,7 @@ pdftex_ch_srcs = \
+ 	$(pdftex_ch_synctex) \
+ 	pdftexdir/pdftex.ch \
+ 	pdftexdir/char-warning-pdftex.ch \
++	pdftexdir/restore-points.ch \
+ 	tex-binpool.ch
+ 
+ 
+diff --git a/texk/web2c/pdftexdir/am/pdftex.am b/texk/web2c/pdftexdir/am/pdftex.am
+index 7c9d2ab8..e05af6fb 100644
+--- a/texk/web2c/pdftexdir/am/pdftex.am
++++ b/texk/web2c/pdftexdir/am/pdftex.am
+@@ -83,6 +83,7 @@ pdftex_ch_srcs = \
+ 	$(pdftex_ch_synctex) \
+ 	pdftexdir/pdftex.ch \
+ 	pdftexdir/char-warning-pdftex.ch \
++	pdftexdir/restore-points.ch \
+ 	tex-binpool.ch
+ 
+ # Convenience target for making the typeset output; not invoked automatically
+diff --git a/texk/web2c/pdftexdir/pdftex.defines b/texk/web2c/pdftexdir/pdftex.defines
+index e98266c7..ff2609e3 100644
+--- a/texk/web2c/pdftexdir/pdftex.defines
++++ b/texk/web2c/pdftexdir/pdftex.defines
+@@ -146,5 +146,10 @@ with this program.  If not, see <http://www.gnu.org/licenses/>.
+ { functions from pdftex.web (thanks Taco for the trick) }
+ @define function autoexpandvf();
+ 
++{ functions of the WebAssembly build, see restore-points.ch }
++@define procedure texlivecheckpoint;
++@define procedure texlivesizeasked();
++@define function texliveresuming;
++
+ { end of pdftex.defines }
+ { vim: set syntax=web : }
+diff --git a/texk/web2c/pdftexdir/restore-points.ch b/texk/web2c/pdftexdir/restore-points.ch
+new file mode 100644
+index 00000000..93cf8a3f
+--- /dev/null
++++ b/texk/web2c/pdftexdir/restore-points.ch
+@@ -0,0 +1,52 @@
++% Restore points for the WebAssembly build. Public domain.
++%
++% |main_control| is never called recursively, so whenever it is about to ask
++% for the next command, the whole state of TeX is in its variables. A copy of
++% the memory taken there can later be put back, and |main_control| entered
++% anew carries on as if nothing had happened.
++
++@x [27.470] remember by which name \.{\\pdffilesize} was called
++@!u: str_number; {saved current string string}
++begin
++c:=cur_chr;
++@y
++@!u: str_number; {saved current string string}
++@!texlive_cs: pointer;
++begin
++c:=cur_chr; texlive_cs:=cur_cs;
++@z
++
++@x [27.471] and tell the host, see |texlive_size_asked|
++    getfilesize(s);
++@y
++    if texlive_cs>=hash_base then texlive_size_asked(text(texlive_cs))
++    else texlive_size_asked(0);
++    getfilesize(s);
++@z
++
++@x [46.1030] offer a restore point before each command
++begin if every_job<>null then begin_token_list(every_job,every_job_text);
++big_switch: get_x_token;@/
++@y
++begin if (every_job<>null)and(not texlive_resuming) then
++  begin_token_list(every_job,every_job_text);
++big_switch: texlive_checkpoint; get_x_token;@/
++@z
++
++@x [51.1335] the rest of |main_body| from a restore point on
++@!init procedure init_prim; {initialize all the primitives}
++@y
++procedure texlive_go_on; {called from outside, after the memory was put back}
++begin main_control;
++final_cleanup;
++close_files_and_terminate;
++do_final_end;
++end;
++@#
++procedure texlive_finish; {makes a whole \.{PDF} file of the pages so far, for a
++  look at them; the memory has to be put back afterwards}
++begin close_files_and_terminate;
++end;
++@#
++@!init procedure init_prim; {initialize all the primitives}
++@z

@@ -6,7 +6,7 @@
  *   2. Mid level:  Engine wrappers (PdfLatex, XeLatex, LuaLatex) — typed args.
  *   3. High level: latexmk() — multi-pass driver with auto bibtex/makeindex/rerun detection.
  *
- * The Tauri integration ('texlive-wasm/tauri') is a separate entry point so
+ * The Tauri integration ('@typeward/texlive-wasm/tauri') is a separate entry point so
  * web-only consumers don't pull in @tauri-apps/plugin-fs.
  */
 
@@ -32,12 +32,14 @@ export type {
   RunOptions,
   RunResult,
   FileInput,
+  Preview,
+  Progress,
   CompileResult,
   LogEntry,
   VfsBackend,
 } from './core/types';
 
-export type { LatexmkOptions, LatexmkResult, LatexmkEngine } from './latexmk';
+export type { LatexmkOptions, LatexmkResult, LatexmkEngine, LatexmkState } from './latexmk';
 
 export type { EngineWrapperOptions, RunLimits } from './engines/base';
 export { DEFAULT_RUN_TIMEOUT_MS } from './engines/base';

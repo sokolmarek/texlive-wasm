@@ -13,7 +13,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { WorkerImpl, type BackendHost, type BackendMeta } from '../src/core/worker';
+import { createRestoreEngine } from './restore-engine';
 import { createFakeModule, type FakeFs, type FakeModuleOptions } from './worker-fs';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -197,6 +200,93 @@ describe('worker: run', () => {
     expect(dec(result.outputs.get('main.pdf'))).toBe('%PDF-1.5 FAKE');
   });
 
+  it.each([
+    ['pdflatex', ['main.tex']],
+    ['xdvipdfmx', ['-o', 'main.pdf', 'main.xdv']],
+  ] as const)('returns the PDF of %s also when the caller has the same', async (id, args) => {
+    installEngine({ callMain: (_args, fs) => (fs.writeFile('/project/main.pdf', 'PDF'), 0) });
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: id, config: { enginePath }, backendMeta: meta }, host);
+    const files = [
+      { path: 'main.xdv', content: 'pages' },
+      { path: 'main.pdf', content: 'PDF' },
+    ];
+    const { outputs } = await worker.run({ args: [...args], files });
+    expect([...outputs.keys()]).toEqual(['main.pdf']);
+  });
+
+  it('does not take an old PDF for a new one when the engine made none', async () => {
+    installEngine({ callMain: (_args, fs) => (fs.writeFile('/project/main.log', '! error'), 1) });
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'lualatex', config: { enginePath }, backendMeta: meta }, host);
+    const { outputs, log } = await worker.run({
+      args: ['-fmt=mine', 'main.tex'],
+      files: [
+        { path: 'main.pdf', content: 'old' },
+        { path: 'main.log', content: 'old' },
+      ],
+    });
+    expect([...outputs.keys()]).toEqual(['main.log']);
+    expect(log).toBe('! error');
+  });
+
+  it.each([
+    ['with restore points', () => createRestoreEngine(undefined, 1, { 'main.log': 'the log' })],
+    [
+      'without',
+      () =>
+        createFakeModule({
+          callMain: (_args, fs) => (fs.writeFile('/project/sub/main.log', 'the log'), 0),
+        }),
+    ],
+  ])('finds the log in the folder where the engine works, %s', async (_name, make) => {
+    globalThis.__texliveFakeFactory = async () => make();
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+    const files = [{ path: 'sub/main.tex', content: 'doc' }];
+    for (let i = 0; i < 3; i++) {
+      const { log, outputs } = await worker.run({ args: ['main.tex'], cwd: '/project/sub', files });
+      expect(log).toBe('the log');
+      for (const [path, content] of outputs) files.push({ path, content: dec(content)! });
+    }
+  });
+
+  describe.each([
+    [
+      'with restore points',
+      (log: string) => createRestoreEngine(undefined, 1, { [log.replace('/project/', '')]: 'new' }),
+    ],
+    [
+      'without',
+      (log: string) => createFakeModule({ callMain: (_args, fs) => (fs.writeFile(log, 'new'), 0) }),
+    ],
+  ])('finds the log of TeX, %s', (_name, make) => {
+    it.each([
+      ['texput.log', ['gone.tex']],
+      ['out/main.log', ['-output-directory=out', 'main.tex']],
+      ['out/main.log', ['--output-directory', './out/', 'main.tex']],
+      ['out/main.log', ['-output-directory=/project/out', 'main.tex']],
+      ['out/paper.log', ['-output-directory=out', '-jobname', 'paper', 'main.tex']],
+      ['out/texput.log', ['-output-directory=out', 'gone.tex']],
+    ])('%s of %j', async (path, args) => {
+      globalThis.__texliveFakeFactory = async () => make(`/project/${path}`);
+      const { host, meta } = hostFor(tdsMap());
+      const worker = new WorkerImpl();
+      await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+      const files = [
+        { path: 'main.tex', content: 'doc' },
+        { path: 'out/keep', content: '' },
+        // Not the ones that the caller has from before.
+        { path: 'main.log', content: 'old' },
+        { path, content: 'old' },
+      ];
+      expect((await worker.run({ args, files })).log).toBe('new');
+    });
+  });
+
   it('returns an input the engine rewrote', async () => {
     installEngine({
       callMain: (_args, fs) => {
@@ -270,6 +360,94 @@ describe('worker: run', () => {
 
     const result = await worker.run({ args: ['-ini', 'main.tex'], files: [] });
     expect(result.exitCode).toBe(0);
+  });
+});
+
+describe('worker: an engine that has to be replaced', () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  /** Whether nothing holds the engine any more. */
+  const isGone = async (engine: WeakRef<object>) => {
+    for (let i = 0; i < 10 && engine.deref(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      gc();
+    }
+    return engine.deref() === undefined;
+  };
+
+  async function replace(log: string, between?: (worker: WorkerImpl) => Promise<void>) {
+    const engines: WeakRef<object>[] = [];
+    let gone: boolean | null = null;
+    globalThis.__texliveFakeFactory = async () => {
+      if (engines.length > 0) gone = await isGone(engines[0]!);
+      const engine = createRestoreEngine(undefined, 1, { 'main.log': log });
+      engines.push(new WeakRef(engine));
+      return engine;
+    };
+    const tds = tdsMap({ 'tex/latex/late/late.sty': 'late' });
+    const { host, meta } = hostFor(tds);
+    host.list = async () => [...tds.keys()].filter((path) => !path.endsWith('late.sty'));
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+    // The ! is an error, and the log says which.
+    const run = { args: ['main.tex'], files: [{ path: 'main.tex', content: 'text!' }] };
+    await worker.run(run);
+    if (between) {
+      await between(worker);
+      await worker.run(run);
+    }
+    expect(engines).toHaveLength(2);
+    return gone;
+  }
+
+  it('is gone before the next one is made, after new files', async () => {
+    const add = (worker: WorkerImpl) => worker.addFiles([{ path: 'tex/x.sty', content: 'x' }]);
+    expect(await replace('! error', add)).toBe(true);
+  });
+
+  it('is gone before the next one is made, for a package that was missing', async () => {
+    expect(await replace("! LaTeX Error: File `late.sty' not found.")).toBe(true);
+  });
+});
+
+describe('worker: what an engine prints', () => {
+  it('is reported while it works, a few times a second', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    globalThis.__texliveFakeFactory = async (options) => {
+      const { print } = options as { print: (line: string) => void };
+      return createFakeModule({
+        callMain: (args, fs) => {
+          for (const [line, ms] of [
+            ['one', 30],
+            ['two', 80],
+            ['three', 10],
+            ['four', 100],
+          ] as const) {
+            now += ms;
+            print(line);
+          }
+          return producesPdf(args, fs);
+        },
+      });
+    };
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+    const seen: string[] = [];
+    const run = { args: ['main.tex'], files: [{ path: 'main.tex', content: 'x' }] };
+    const result = await worker.run(run, undefined, ({ output }) => void seen.push(output));
+    expect(seen).toEqual(['one\ntwo\n', 'three\nfour\n']);
+    expect(result.stdout).toBe('one\ntwo\nthree\nfour\n');
+  });
+
+  it('names what bibtexu misses, which ends without a word', async () => {
+    installEngine({ callMain: () => 3 });
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'bibtexu', config: { enginePath }, backendMeta: meta }, host);
+    const result = await worker.run({ args: ['main.aux'], files: [] });
+    expect(result.stderr).toContain('icuDataUrl');
   });
 });
 

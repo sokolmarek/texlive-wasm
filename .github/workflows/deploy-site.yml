@@ -22,6 +22,10 @@ on:
       - 'demo/**'
       - 'src/**'
       - 'scripts/fetch-tds.sh'
+      - 'scripts/add-packages.mjs'
+      - 'scripts/ls-r.mjs'
+      - 'scripts/tds/**'
+      - 'scripts/data/**'
       - 'scripts/pack-tds.mjs'
       - 'scripts/build-fmt.mjs'
       - 'scripts/build-xelatex-fmt.mjs'
@@ -71,10 +75,17 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: engine-artifacts/texmf
-          key: tds-${{ hashFiles('scripts/fetch-tds.sh') }}
+          # What is saved is the tree after all of these scripts, which only add to
+          # it: a package that is taken out has to change the key. For the same reason
+          # there are no restore-keys.
+          key: tds-${{ hashFiles('scripts/fetch-tds.sh', 'scripts/add-packages.mjs', 'scripts/ls-r.mjs', 'scripts/tds/**', 'scripts/data/texlive-packages.json') }}
 
       - name: fetch TDS (no-op on cache hit)
         run: bash scripts/fetch-tds.sh
+
+      # Without the fonts, which would double what a visitor downloads.
+      - name: add languages and packages
+        run: node scripts/add-packages.mjs patterns languages packages
 
       # biblatex validates the .bbl format version and biber validates the
       # .bcf version — a mismatched pair refuses to run (observed live:

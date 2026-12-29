@@ -12,6 +12,7 @@ import type {
   EngineHandle,
   EngineId,
   FileInput,
+  Progress,
   RunOptions,
   RunResult,
 } from '../core/types';
@@ -35,12 +36,14 @@ export const DEFAULT_RUN_TIMEOUT_MS = 300_000;
 export interface RunLimits {
   /**
    * Wall-clock ceiling in ms. Default: DEFAULT_RUN_TIMEOUT_MS. `0` disables
-   * it. Enforcing it terminates the worker, so the handle (and any wrapper
-   * that borrowed it) is unusable afterwards.
+   * it. See `RunOptions.signal` for what stopping a run does to the handle, and
+   * ask `isReady()` before throwing one away: pdfLaTeX usually stays usable.
    */
   timeoutMs?: number;
-  /** Cancels the run — same worker-terminating semantics as `timeoutMs`. */
+  /** Stops the run, with the same effect on the handle as `timeoutMs`. */
   signal?: AbortSignal;
+  /** See `RunOptions.onProgress`. */
+  onProgress?: (progress: Progress) => void;
 }
 
 /** Pick just the limits out of a wrapper's option bag (exactOptionalPropertyTypes). */
@@ -48,6 +51,7 @@ export function limitsOf(options: RunLimits): RunLimits {
   return {
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.onProgress !== undefined ? { onProgress: options.onProgress } : {}),
   };
 }
 
@@ -92,6 +96,7 @@ export abstract class BaseEngineWrapper {
     const timeoutMs = extra.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
     if (timeoutMs > 0) opts.timeoutMs = timeoutMs;
     if (extra.signal !== undefined) opts.signal = extra.signal;
+    if (extra.onProgress !== undefined) opts.onProgress = extra.onProgress;
     if (extra.env !== undefined) opts.env = extra.env;
     return handle.run(opts);
   }

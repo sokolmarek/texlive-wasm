@@ -65,7 +65,7 @@ $(NATIVE_DONE): | source
 	@cd $(NATIVE_BUILD)/Work && \
 	  $(TL_SOURCE)/configure \
 	    $(TL_NATIVE_CONFIGURE) \
-	    CFLAGS="-O2" CXXFLAGS="-O2" \
+	    CFLAGS="-O2 -include $(ROOT)/scripts/stubs_force.h" CXXFLAGS="-O2" \
 	    > configure.log 2>&1 \
 	  || (echo "==> [native] configure FAILED"; tail -40 configure.log; exit 1)
 	@echo "==> [native] make helpers"

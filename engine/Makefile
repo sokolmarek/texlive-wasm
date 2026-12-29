@@ -83,6 +83,12 @@ source: $(SOURCE_DIR)/texlive-source/.unpacked
 	  echo "# wasm32-emscripten-patched" >> $(ROOT)/../vendor/texlive-source/libs/icu/icu-src/source/config/mh-unknown; \
 	  echo "==> Patched mh-unknown with mh-linux content"; \
 	fi
+	@for p in $(PATCHES)/*.patch; do \
+	  cd $(ROOT)/../vendor/texlive-source || exit 1; \
+	  git apply --reverse --check "$$p" 2>/dev/null && continue; \
+	  git apply "$$p" || { echo "==> $$p does not apply"; exit 1; }; \
+	  echo "==> Applied $$(basename $$p)"; \
+	done
 
 $(SOURCE_DIR)/texlive-source/.unpacked:
 	@echo "==> Setting up TL source"

@@ -11,6 +11,9 @@ import type {
   EngineConfig,
   EngineHandle,
   EngineId,
+  FileInput,
+  Preview,
+  Progress,
   RunOptions,
   RunResult,
   VfsBackend,
@@ -26,7 +29,44 @@ const DEFAULT_CONFIG: Required<Pick<EngineConfig, 'useWorker' | 'verbose'>> = {
 /** How long dispose() waits for the worker to acknowledge before terminating it. */
 const DISPOSE_GRACE_MS = 2000;
 
-export async function createEngine(id: EngineId, config: EngineConfig = {}): Promise<EngineHandle> {
+/** How long a run may take to stop by itself. It listens ten times a second. */
+const CANCEL_GRACE_MS = 1000;
+
+/**
+ * Bytes that can be sent alone. A view of a larger buffer takes all of it along:
+ * one small file out of an archive then costs as much memory as the archive.
+ */
+function alone(bytes: Uint8Array): Uint8Array {
+  return bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+}
+
+const filesAlone = (files: FileInput[]): FileInput[] =>
+  files.map((f) => (typeof f.content === 'string' ? f : { ...f, content: alone(f.content) }));
+
+export async function createEngine(
+  id: EngineId,
+  { signal, ...config }: EngineConfig = {},
+): Promise<EngineHandle> {
+  const stopped = () => new Error(`Engine ${id}: loading was aborted`);
+  if (signal?.aborted) throw stopped();
+  if (!signal) return loadEngine(id, config);
+  let onAbort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(stopped());
+  });
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await loadEngine(id, config, aborted);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function loadEngine(
+  id: EngineId,
+  config: EngineConfig,
+  aborted: Promise<never> = new Promise(() => {}),
+): Promise<EngineHandle> {
   const merged: EngineConfig = { ...DEFAULT_CONFIG, ...config };
   // With a worker, the manifest's core bundle is unpacked inside it (see
   // WorkerInitOptions.bundleFromManifest) — building it out here would keep a
@@ -34,10 +74,14 @@ export async function createEngine(id: EngineId, config: EngineConfig = {}): Pro
   // across the RPC boundary file by file.
   const bundleInWorker = merged.useWorker === true && !merged.vfs && !!merged.manifestUrl;
   const backends: VfsBackend[] =
-    merged.vfs ?? (await defaultBackends(id, merged, { skipManifestBundle: bundleInWorker }));
+    merged.vfs ??
+    (await Promise.race([
+      defaultBackends(id, merged, { skipManifestBundle: bundleInWorker }),
+      aborted,
+    ]));
 
   if (merged.useWorker) {
-    return createWorkerEngine(id, merged, backends, bundleInWorker);
+    return createWorkerEngine(id, merged, backends, bundleInWorker, aborted);
   }
   return createInProcessEngine(id, merged, backends);
 }
@@ -53,7 +97,8 @@ export async function createEngine(id: EngineId, config: EngineConfig = {}): Pro
 function makeBackendHost(backends: VfsBackend[]): BackendHost {
   return {
     async read(i: number, tdsPath: string): Promise<Uint8Array | null> {
-      return (await backends[i]!.read(tdsPath)) ?? null;
+      const bytes = await backends[i]!.read(tdsPath);
+      return bytes ? alone(bytes) : null;
     },
     async exists(i: number, tdsPath: string): Promise<boolean> {
       const b = backends[i]!;
@@ -77,7 +122,8 @@ async function createWorkerEngine(
   id: EngineId,
   config: EngineConfig,
   backends: VfsBackend[],
-  bundleFromManifest = false,
+  bundleFromManifest: boolean,
+  aborted: Promise<never>,
 ): Promise<EngineHandle> {
   // Vite requires Worker options to be statically analyzable; keep the object literal inline.
   const worker = new Worker(new URL('./worker.ts', import.meta.url), {
@@ -116,6 +162,7 @@ async function createWorkerEngine(
         Comlink.proxy(makeBackendHost(backends)),
       ),
       workerFailed,
+      aborted,
     ]);
   } catch (err) {
     worker.terminate();
@@ -145,26 +192,55 @@ async function createWorkerEngine(
 
   const doRun = async (options: RunOptions): Promise<RunResult> => {
     if (!ready) throw new Error(`Engine ${id} has been disposed`);
-    // An AbortSignal is not structured-cloneable — it stays on this side.
-    const { signal, ...runOptions } = options;
+    // Neither an AbortSignal nor a function is structured-cloneable — they stay on
+    // this side.
+    const { signal, onPreview, onProgress, ...runOptions } = options;
+    if (runOptions.files) runOptions.files = filesAlone(runOptions.files);
     if (signal?.aborted) throw new Error(`Engine ${id}: run aborted before it started`);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // callMain is synchronous inside the worker, so neither a timeout nor an
-    // abort can interrupt it — the only way to stop the engine is to kill the
-    // worker, which makes the handle unusable afterwards.
-    const onAbort = () => terminate('run aborted; worker terminated');
+    let last: ReturnType<typeof setTimeout> | undefined;
+    let stopped: string | null = null;
+    // Previews have a channel of their own, so one can arrive after the result.
+    let wanted = true;
+    // An engine with restore points hears the request between two commands and can
+    // be used again. The others are deaf inside callMain, and so is TeX in a macro
+    // that never ends: there the only way is to kill the worker.
+    const stop = (reason: string) => {
+      stopped ??= reason;
+      last ??= setTimeout(() => terminate(`${reason}; worker terminated`), CANCEL_GRACE_MS);
+      void api.cancel().then(
+        (heard) => {
+          if (!heard && last !== undefined) terminate(`${reason}; worker terminated`);
+        },
+        () => {},
+      );
+    };
+    const onAbort = () => stop('run aborted');
     signal?.addEventListener('abort', onAbort, { once: true });
     if (options.timeoutMs !== undefined) {
       timer = setTimeout(
-        () => terminate(`run exceeded timeoutMs=${options.timeoutMs}; worker terminated`),
+        () => stop(`run exceeded timeoutMs=${options.timeoutMs}`),
         options.timeoutMs,
       );
     }
     try {
-      return await Promise.race([api.run(runOptions), killed]);
+      const preview =
+        onPreview && Comlink.proxy((p: Preview) => void (wanted && !stopped && onPreview(p)));
+      const progress =
+        onProgress && Comlink.proxy((p: Progress) => void (wanted && !stopped && onProgress(p)));
+      const result = await Promise.race([api.run(runOptions, preview, progress), killed]);
+      // Asked to stop, but it was done first. The caller does not wait for it any more.
+      if (stopped) throw new Error(`Engine ${id}: ${stopped}`);
+      return result;
+    } catch (err) {
+      if (stopped && ready) throw new Error(`Engine ${id}: ${stopped}`);
+      throw err;
     } finally {
+      wanted = false;
       clearTimeout(timer);
+      clearTimeout(last);
+      last = undefined;
       signal?.removeEventListener('abort', onAbort);
     }
   };
@@ -174,6 +250,15 @@ async function createWorkerEngine(
     config,
     async run(options: RunOptions): Promise<RunResult> {
       const result = queue.then(() => doRun(options));
+      queue = result.catch(() => {});
+      return result;
+    },
+    async addFiles(files: FileInput[]): Promise<void> {
+      // In the queue, because a run lays the tree out.
+      const result = queue.then(() => {
+        if (!ready) throw new Error(`Engine ${id} has been disposed`);
+        return api.addFiles(filesAlone(files));
+      });
       queue = result.catch(() => {});
       return result;
     },

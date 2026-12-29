@@ -121,6 +121,10 @@ if (!xetex.FS.analyzePath('/project/hello.xdv').exists) {
 }
 const xdv = xetex.FS.readFile('/project/hello.xdv');
 console.log(`hello.xdv: ${xdv.length} bytes`);
+if (xetexCode !== 0) {
+  console.error('FAIL: XeTeX reported errors');
+  process.exit(1);
+}
 
 console.log('\n=== STEP 2: xdvipdfmx → .pdf ===');
 const dvi = await instantiateEngine('xdvipdfmx', false);
@@ -137,6 +141,7 @@ if (dvi.FS.analyzePath('/project/hello.pdf').exists) {
   const pdf = dvi.FS.readFile('/project/hello.pdf');
   writeFileSync(join(REPO_ROOT, 'hello-from-wasm-xelatex.pdf'), pdf);
   console.log(`✓ PDF: ${pdf.length} bytes → hello-from-wasm-xelatex.pdf`);
+  if (dviCode !== 0) process.exit(1);
 } else {
   console.error('FAIL: xdvipdfmx produced no PDF');
   process.exit(1);

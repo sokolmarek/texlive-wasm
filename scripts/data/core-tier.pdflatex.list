@@ -1,3 +1,64 @@
-# pdflatex-specific core-tier additions: the pre-built formats.
+# pdflatex-specific core-tier additions: the pre-built format.
 web2c/pdftex/pdflatex.fmt
-web2c/pdftex/latex.fmt
+# It holds the patterns, so nothing reads them again.
+!tex/generic/hyph-utf8/**
+
+# Metrics of the T1 fonts that LaTeX takes without lmodern. The font map gives them
+# the outlines of Latin Modern.
+fonts/tfm/jknappen/ec/**
+fonts/tfm/texlive-wasm/ec*.tfm
+fonts/tfm/texlive-wasm/tc*.tfm
+
+# Small, and theses and papers often need them.
+tex/latex/carlisle/**
+tex/latex/elsarticle/**
+tex/latex/ieeetran/**
+tex/latex/llncs/**
+tex/latex/revtex/**
+tex/generic/soul/**
+tex/generic/ulem/**
+tex/latex/doublestroke/**
+fonts/tfm/public/doublestroke/**
+fonts/type1/public/doublestroke/**
+tex/latex/fontawesome5/**
+fonts/tfm/public/fontawesome5/**
+fonts/enc/dvips/fontawesome5/**
+fonts/type1/public/fontawesome5/**
+
+# Times, Helvetica, Courier (IEEEtran, mathptmx), and the symbol fonts.
+fonts/tfm/adobe/courier/**
+fonts/tfm/adobe/helvetic/**
+fonts/tfm/adobe/symbol/**
+fonts/tfm/adobe/times/**
+fonts/tfm/adobe/zapfding/**
+fonts/vf/adobe/courier/**
+fonts/vf/adobe/helvetic/**
+fonts/vf/adobe/times/**
+fonts/type1/urw/courier/**
+fonts/type1/urw/helvetic/**
+fonts/type1/urw/symbol/**
+fonts/type1/urw/times/**
+fonts/type1/urw/zapfding/**
+fonts/tfm/public/marvosym/**
+fonts/tfm/public/rsfs/**
+fonts/tfm/public/stmaryrd/**
+fonts/tfm/public/wasy/**
+fonts/type1/public/marvosym/**
+fonts/type1/public/rsfs/**
+fonts/type1/public/stmaryrd/**
+fonts/type1/public/wasy-type1/**
+
+# BibTeX and makeindex run on the tree of the engine that they work for.
+bibtex/bst/amscls/**
+bibtex/bst/base/**
+bibtex/bst/biblatex/**
+bibtex/bst/elsarticle/**
+bibtex/bst/ieeetran/**
+bibtex/bst/llncs/**
+bibtex/bst/natbib/**
+bibtex/bst/revtex/**
+bibtex/bib/ieeetran/**
+makeindex/base/**
+makeindex/latex/**
+makeindex/memoir/**
+makeindex/nomencl/**

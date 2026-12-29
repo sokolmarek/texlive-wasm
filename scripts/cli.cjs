@@ -1,25 +1,26 @@
 #!/usr/bin/env node
 /**
- * texlive-wasm CLI — fetches engine artifacts and TDS bundles from the
+ * texlive-wasm CLI: fetches engine artifacts and TDS bundles from the
  * matching GitHub Release.
  *
  *   npx @typeward/texlive-wasm download-assets [dest]
  *     Default dest:    ./public/texlive-wasm
  *     Default version: v<package.json version> (or $TEXLIVE_WASM_VERSION)
  *     Default assets:  all .tar.gz + icudt78l.dat.gz listed in the release's
- *                      checksums.json (the full TDS bundle is large — pass
- *                      --assets to narrow it down).
+ *                      checksums.json, without the TDS bundles that only hold
+ *                      parts of texmf.tar.gz (that one is large; pass --assets
+ *                      to narrow the download down).
  *
- *   npx @typeward/texlive-wasm download-assets --tag v0.1.0 ./static/wasm
+ *   npx @typeward/texlive-wasm download-assets ./static/wasm
  *   npx @typeward/texlive-wasm download-assets --assets pdflatex-emscripten,texmf-core-pdflatex,icudt78l.dat.gz
  *     (asset names match checksums.json keys; the .tar.gz/.gz suffix may be omitted)
  *   npx @typeward/texlive-wasm version
  *
  * Engine archives are unpacked to <dest>/<engine>/<target>/ and the download
- * is discarded. TDS bundles (texmf.tar.gz, texmf-core-<engine>.tar.gz) are
+ * is discarded. TDS bundles (texmf*.tar.gz) are
  * BOTH unpacked to <dest>/texmf/ and kept as archives: the library's
- * `bundleUrl` — and examples/tauri's HEAD probe for
- * <dest>/texmf-core-<engine>.tar.gz — fetch the archive itself over HTTP.
+ * `bundleUrl` (and examples/tauri's HEAD probe for
+ * <dest>/texmf-core-<engine>.tar.gz) fetch the archive itself over HTTP.
  */
 
 'use strict';
@@ -36,7 +37,10 @@ const REPO_OWNER = process.env.TEXLIVE_WASM_REPO_OWNER || 'sokolmarek';
 const REPO_NAME = process.env.TEXLIVE_WASM_REPO_NAME || 'texlive-wasm';
 
 // Published TDS bundle names (scripts/pack-tds.mjs → scripts/pack-release.mjs).
-const TDS_BUNDLE = /^texmf(-core-[A-Za-z0-9]+)?\.tar\.(gz|br)$/;
+const TDS_BUNDLE = /^texmf(-(core|languages))?(-[A-Za-z0-9]+)?\.tar\.(gz|br)$/;
+// Parts of texmf.tar.gz for hosts that load only one engine. By default nobody
+// needs to download the same files twice.
+const PART_OF_FULL = /^texmf-(?!core-)/;
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -50,7 +54,8 @@ function usage() {
       'Defaults:\n' +
       '  dest    ./public/texlive-wasm\n' +
       '  tag     v<package.json version>  (or env TEXLIVE_WASM_VERSION)\n' +
-      '  assets  every .tar.gz + .dat.gz published with the release\n' +
+      '  assets  every .tar.gz + .dat.gz published with the release, except\n' +
+      '          texmf-<engine> and texmf-languages-<engine>\n' +
       '\n' +
       'The wrapper version, the release tag and the version inside the release\'s\n' +
       'checksums.json must agree; download-assets refuses to mix them. Override\n' +
@@ -60,6 +65,9 @@ function usage() {
       '  <engine>-emscripten   engine glue + wasm, unpacked to <dest>/<engine>/emscripten/\n' +
       '  texmf-core-<engine>   per-engine core TDS bundle: kept as .tar.gz AND unpacked\n' +
       '  texmf                 full TDS bundle (large): kept as .tar.gz AND unpacked\n' +
+      '  texmf-<engine>        the full bundle without what only other engines read\n' +
+      '  texmf-languages-<engine>\n' +
+      '                        languages other than English, to load next to a core bundle\n' +
       '  icudt78l.dat.gz       ICU data, needed by xelatex and bibtexu\n',
   );
 }
@@ -73,10 +81,11 @@ function parseFlags(argv) {
     else if (a === '--assets' || a === '-a') flags.assets = argv[++i];
     else if (a === '--owner') flags.owner = argv[++i];
     else if (a === '--repo') flags.repo = argv[++i];
-    else if (a === '--force' || a === '-f') flags.force = true;
     else if (a === '--no-verify') flags.noVerify = true;
     else if (a === '--allow-version-mismatch') flags.allowVersionMismatch = true;
     else if (a === '--help' || a === '-h') flags.help = true;
+    // Not a folder of that name, which is what a mistyped option used to make.
+    else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
     else positional.push(a);
   }
   return { flags, positional };
@@ -88,8 +97,7 @@ function parseFlags(argv) {
     return;
   }
   if (command === 'version') {
-    const pkg = require(path.join(__dirname, '..', 'package.json'));
-    process.stdout.write(pkg.version + '\n');
+    process.stdout.write(wrapperVersion() + '\n');
     return;
   }
   if (command === 'download-assets') {
@@ -104,7 +112,6 @@ function parseFlags(argv) {
       assets: flags.assets ? flags.assets.split(',').map((s) => s.trim()).filter(Boolean) : null,
       owner: flags.owner || REPO_OWNER,
       repo: flags.repo || REPO_NAME,
-      force: !!flags.force,
       verify: !flags.noVerify,
       allowVersionMismatch: !!flags.allowVersionMismatch,
     });
@@ -131,7 +138,7 @@ async function downloadAssets(opts) {
   const available = Object.keys(checksums.assets ?? {});
   // Accept both "pdflatex-emscripten" and "pdflatex-emscripten.tar.gz":
   // checksums.json keys carry the archive suffix.
-  const assetNames = (opts.assets ?? available).map((name) => {
+  const assetNames = (opts.assets ?? available.filter((name) => !PART_OF_FULL.test(name))).map((name) => {
     if (checksums.assets?.[name]) return name;
     const suffixed = available.find(
       (a) => a === `${name}.tar.gz` || a === `${name}.gz` || a === `${name}.dat.gz`,
@@ -178,14 +185,14 @@ async function downloadAssets(opts) {
     if (TDS_BUNDLE.test(name)) {
       // A TDS bundle serves two consumers at once: the worker fetches the
       // archive by URL (bundleUrl / the Tauri core-bundle probe), while
-      // TauriFS and the manifest backends read the unpacked tree. Keep both —
+      // TauriFS and the manifest backends read the unpacked tree. Keep both:
       // extracting and deleting the archive would break the first.
       fs.writeFileSync(path.join(dest, name), buf);
       if (name.endsWith('.tar.gz')) {
         await extractTarGz(buf, dest);
         log(`  kept ${name} and unpacked it into texmf/`);
       } else {
-        // .tar.br — no DecompressionStream('br') in WebKit, so we never
+        // .tar.br: there is no DecompressionStream('br') in WebKit, so we never
         // publish these; if one shows up, keep the bytes and leave it alone.
         log(`  kept ${name}`);
       }
@@ -213,15 +220,19 @@ function resolveTag() {
   return `v${wrapperVersion()}`;
 }
 
+function wrapperPackage() {
+  return require(path.join(__dirname, '..', 'package.json'));
+}
+
 function wrapperVersion() {
-  return require(path.join(__dirname, '..', 'package.json')).version;
+  return wrapperPackage().version;
 }
 
 /**
  * The version contract: wrapper npm version == release tag == the `version`
  * inside that release's checksums.json. Engine assets are only guaranteed to
  * work with the wrapper they were built beside, and the failure mode of a
- * mismatch is not a clean error — it is an engine that loads a format file
+ * mismatch is not a clean error: it is an engine that loads a format file
  * from another TL build and dies inside kpathsea. So say so here, loudly,
  * where the two versions first meet.
  */
@@ -242,7 +253,7 @@ function assertVersionsAgree(tag, assetVersion, allow) {
   const message =
     `version mismatch: ${problems.join('; ')}.\n` +
     `  The wrapper, the release tag and the asset manifest must be the same version.\n` +
-    `  Install the matching wrapper (npm i texlive-wasm@${tag.replace(/^v/, '')}), pass --tag v${wrapper},\n` +
+    `  Install the matching wrapper (npm i ${wrapperPackage().name}@${tag.replace(/^v/, '')}), pass --tag v${wrapper},\n` +
     `  or pass --allow-version-mismatch if you really are mixing them on purpose.`;
   if (!allow) throw new Error(message);
   log(`WARNING: ${message}`);

@@ -1,6 +1,6 @@
 /**
  * The dogfooding layer: everything the showcase does with TeX goes through
- * the actual `texlive-wasm` npm API from here — createEngine + latexmk with
+ * the actual `@typeward/texlive-wasm` npm API from here: createEngine + latexmk with
  * per-engine Web Workers, exactly as a consumer app would use it.
  */
 
@@ -17,7 +17,7 @@ import { createSignal } from 'solid-js';
 
 /** Human-readable artifact sizes for status messages (see README table). */
 export const ENGINE_SIZES: Record<EngineId, string> = {
-  pdflatex: '1.3 MB',
+  pdflatex: '1.7 MB',
   xelatex: '2.8 MB',
   lualatex: '4.8 MB',
   bibtexu: '0.9 MB',
@@ -127,7 +127,7 @@ function evictIdleEngine(): void {
       victim = id;
     }
   }
-  if (!victim) return; // everything is busy — allow the extra engine
+  if (!victim) return; // everything is busy: allow the extra engine
   const slot = slots.get(victim)!;
   slots.delete(victim);
   void slot.promise.then((h) => h.dispose()).catch(() => {});
@@ -149,7 +149,7 @@ export interface CompileRequest {
 
 /**
  * Compile through `latexmk`. The driver would create helper wrappers without
- * an enginePath (which throws — no artifact ships in the npm package), so we
+ * an enginePath (which throws, because no artifact ships in the npm package), so we
  * mirror its auto-detection, pre-create every needed handle ourselves, and
  * hand them all over.
  */
@@ -163,7 +163,7 @@ export async function compile(req: CompileRequest): Promise<LatexmkResult> {
   const needBib = willRunBibtex(req.files);
   const needBiber = willRunBiber(req.files);
   const needIdx = src.includes('\\makeindex') || src.includes('\\printindex');
-  // Plain documents (no refs/TOC/citations) are done in one pass — skip the
+  // Plain documents (no refs/TOC/citations) are done in one pass: skip the
   // aux-stabilization pass latexmk would otherwise spend proving that.
   const mayNeedRerun =
     needBib || needIdx || /\\(tableofcontents|ref|pageref|cite|label)\b/.test(src);
@@ -197,7 +197,7 @@ export async function compile(req: CompileRequest): Promise<LatexmkResult> {
       handles,
     });
     setEngineStatus(
-      result.success ? `done — ${result.passes} pass(es)` : `failed (exit ${result.exitCode})`,
+      result.success ? `done, ${result.passes} pass(es)` : `failed (exit ${result.exitCode})`,
     );
     return result;
   } finally {

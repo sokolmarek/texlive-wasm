@@ -18,7 +18,7 @@
  */
 
 import { createEngine } from './engine';
-import type { EngineConfig, EngineHandle, EngineId, RunOptions, RunResult } from './types';
+import type { EngineConfig, EngineHandle, EngineId } from './types';
 
 export interface EngineManagerOptions {
   /** Builds the EngineConfig for an engine the first time it is needed. */
@@ -78,7 +78,10 @@ export function createEngineManager(options: EngineManagerOptions): EngineManage
 
   function get(id: EngineId): Slot {
     const existing = slots.get(id);
-    if (existing) {
+    // A cancel or a timeout can kill the worker, and nobody tells the manager.
+    if (existing?.current && !existing.current.isReady()) {
+      slots.delete(id);
+    } else if (existing) {
       existing.lastUsed = ++clock;
       return existing;
     }
@@ -134,6 +137,16 @@ export function createEngineManager(options: EngineManagerOptions): EngineManage
     );
   }
 
+  async function pinned<T>(id: EngineId, use: (live: EngineHandle) => Promise<T>): Promise<T> {
+    const slot = get(id);
+    slot.pins++;
+    try {
+      return await use(await slot.promise);
+    } finally {
+      slot.pins--;
+    }
+  }
+
   /**
    * Wrap a handle so that using it keeps it alive. Without this an engine
    * obtained from engine() is unpinned while it runs, so a concurrent compile
@@ -142,23 +155,17 @@ export function createEngineManager(options: EngineManagerOptions): EngineManage
    *
    * The lease is on the engine ID, not on one worker: it re-acquires the slot
    * on every run and pins it BEFORE awaiting anything. So a handle whose worker
-   * was evicted between two compiles transparently gets a fresh one, instead of
-   * throwing "has been disposed" at a caller who did nothing wrong.
+   * was evicted between two compiles, or killed to stop a run, transparently gets
+   * a fresh one, instead of throwing "has been disposed" at a caller who did
+   * nothing wrong.
    */
   function lease(id: EngineId, handle: EngineHandle): EngineHandle {
     return {
       id: handle.id,
       config: handle.config,
-      async run(runOptions: RunOptions): Promise<RunResult> {
-        const slot = get(id);
-        slot.pins++;
-        try {
-          const live = await slot.promise;
-          return await live.run(runOptions);
-        } finally {
-          slot.pins--;
-        }
-      },
+      run: (runOptions) => pinned(id, (live) => live.run(runOptions)),
+      // For the worker of now. One that replaces it later starts without them.
+      addFiles: (files) => pinned(id, (live) => live.addFiles(files)),
       // Disposing the worker behind the manager's back would leave the slot
       // handing out a dead handle.
       dispose: () => manager.dispose(id),

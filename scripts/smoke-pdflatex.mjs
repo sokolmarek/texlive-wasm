@@ -55,7 +55,8 @@ if (Module.FS.analyzePath("/project/hello.pdf").exists) {
   const pdf = Module.FS.readFile("/project/hello.pdf");
   writeFileSync(join(REPO, "hello-from-wasm.pdf"), pdf);
   console.log("PDF:", pdf.length, "bytes");
-  process.exit(0);
+  // TeX writes a PDF file after an error too.
+  process.exit(exitCode === 0 ? 0 : 1);
 } else {
   if (Module.FS.analyzePath("/project/hello.log").exists) {
     const log = new TextDecoder().decode(Module.FS.readFile("/project/hello.log"));

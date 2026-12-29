@@ -1,11 +1,11 @@
-# demo/ — the showcase site
+# demo/: the showcase site
 
 SolidJS + Vite app deployed to **https://sokolmarek.github.io/texlive-wasm/**.
-It is the reference consumer of the `texlive-wasm` npm API: every compile
+It uses the npm API of `@typeward/texlive-wasm` and nothing else: every compile
 goes through `latexmk()` / `createEngine()` with one Web Worker per engine
-(see `src/engine-manager.ts`) — no hand-rolled Emscripten driving.
+(see `src/engine-manager.ts`).
 
-Tabs demonstrate the full tour: live pdflatex editor, the XeLaTeX →
+The tabs: a live pdflatex editor, the XeLaTeX →
 xdvipdfmx two-worker pipeline, LuaLaTeX with `\directlua`, bibliography via
 BibTeXu, makeindex, multi-pass rerun, SyncTeX parsing, a sample gallery, and
 an architecture page.
@@ -17,30 +17,30 @@ The app fetches everything from `core/` next to `index.html`:
 ```
 core/
 ├── <engine>/emscripten/<engine>.{js,wasm}   # per engine, lazy
-├── texmf.tar.gz                             # TeX tree incl. rebuilt .fmt files (tens of MB, set by fetch-tds.sh)
-└── icudt78l.dat                             # ICU data (xelatex + bibtexu only, ~21 MB)
+├── biber/emscripten/biber-vfs.tar.gz        # Perl and biber itself
+├── texmf.tar.gz                             # TeX tree with the rebuilt .fmt files, over 100 MB
+└── icudt78l.dat                             # ICU data (xelatex + bibtexu only, 22 MB)
 ```
 
 - **Dev / preview:** the vite middleware serves the repo-root
-  `engine-artifacts/` at `/core/*`. Stage it once, from the repo root:
+  `engine-artifacts/` at `/core/*`. Fill it once, from the repo root. A release
+  has all of it, the formats included:
 
   ```bash
-  npx texlive-wasm download-assets ./engine-artifacts   # or: npm run engines:build
-  bash scripts/fetch-tds.sh
-  node scripts/build-fmt.mjs
-  node scripts/build-xelatex-fmt.mjs
-  node scripts/build-lualatex-fmt.mjs
-  node scripts/pack-tds.mjs
+  node scripts/cli.cjs download-assets ./engine-artifacts
   ```
 
-- **Production:** `.github/workflows/deploy-site.yml` does the same on CI
-  (release assets + cached TDS) and copies the files into `dist/core/`
-  after `vite build`.
+  With engines of your own (`npm run engines:build`), follow
+  [A release](../docs/development.md#a-release) up to `npm run tds:pack`.
+
+- **Production:** `.github/workflows/deploy-site.yml` takes the engines of a
+  release, puts a TeX tree without the added fonts together, and copies the
+  files into `dist/core/` after `vite build`.
 
 ## Run
 
 ```bash
-npm run build            # repo root — the demo consumes the library via file:..
+npm run build            # repo root: the demo takes the library from file:..
 cd demo
 npm install
 npm run dev              # → http://localhost:1420
@@ -48,11 +48,9 @@ npm run dev              # → http://localhost:1420
 
 ## No cross-origin isolation needed
 
-The engines are single-threaded wasm (since v0.2.0-alpha) — no
-SharedArrayBuffer, so no COOP/COEP headers and no service-worker shims.
+The engines are single-threaded wasm (since v0.2.0-alpha): no
+SharedArrayBuffer, so no COOP/COEP headers and no service worker.
 Plain static hosting works, and dev/preview/production behave identically.
-(Earlier releases were `-pthread` builds and needed a vendored
-coi-serviceworker on GitHub Pages; that whole mechanism is gone.)
 
 ## Previewing the production build locally
 
@@ -66,5 +64,5 @@ done
 cp ../engine-artifacts/biber/emscripten/biber-vfs.tar.gz dist/core/biber/emscripten/
 cp ../engine-artifacts/texmf.tar.gz ../engine-artifacts/icudt78l.dat dist/core/
 npm run preview
-npx serve dist           # plain static hosting works — no special headers
+npx serve dist           # plain static hosting works, without special headers
 ```

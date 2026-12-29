@@ -67,6 +67,7 @@ function globToRegex(glob) {
   return new RegExp(`^${escaped}$`);
 }
 const patterns = [];
+const unwanted = [];
 for (const list of [
   join(REPO, 'scripts/data/core-tier.list'),
   join(REPO, `scripts/data/core-tier.${engine}.list`),
@@ -74,14 +75,17 @@ for (const list of [
   if (!existsSync(list)) continue;
   for (const raw of readFileSync(list, 'utf8').split('\n')) {
     const line = raw.trim();
-    if (line && !line.startsWith('#')) patterns.push(globToRegex(line));
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('!')) unwanted.push(globToRegex(line.slice(1)));
+    else patterns.push(globToRegex(line));
   }
 }
 const core = new Map();
 for (const [path, bytes] of full) {
   // ALL=1 loads the whole tree through the same harness — bisects "file
   // missing from the core tier" vs "harness/setup difference".
-  if (path !== 'ls-R' && (process.env.ALL || patterns.some((re) => re.test(path)))) {
+  const inCore = patterns.some((re) => re.test(path)) && !unwanted.some((re) => re.test(path));
+  if (path !== 'ls-R' && (process.env.ALL || inCore)) {
     core.set(path, bytes);
   }
 }

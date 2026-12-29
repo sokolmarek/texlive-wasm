@@ -2,7 +2,8 @@
 /**
  * build-fmt.mjs — generate pdflatex.fmt with our wasm pdflatex.
  *
- * Run AFTER `bash scripts/fetch-tds.sh` populates the TDS.
+ * Run AFTER `bash scripts/fetch-tds.sh` populates the TDS and
+ * `node scripts/add-packages.mjs` adds the hyphenation patterns.
  *
  * Output: engine-artifacts/texmf/web2c/pdftex/pdflatex.fmt
  *
@@ -14,6 +15,8 @@
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
+
+import { refusedInFormat } from './tds/languages.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TEXMF = join(REPO_ROOT, 'engine-artifacts/texmf');
@@ -64,6 +67,11 @@ try {
     '-interaction=nonstopmode',
     '-jobname=pdflatex',
     '-output-format=dvi',
+    // As TeX Live does it: without the table every byte above 127, so each accented
+    // letter, comes out as ^^c3^^a1 in the log and in the files that TeX writes.
+    '-translate-file=cp227.tcx',
+    // Otherwise the log breaks its lines in the middle of file names.
+    '-cnf-line=max_print_line=2000',
     '-cnf-line=TEXMFCNF=/texmf-dist/web2c',
     '-cnf-line=TEXMF=/texmf-dist',
     '-cnf-line=TEXMFDIST=/texmf-dist',
@@ -85,6 +93,7 @@ const problems = [];
 if (exitCode !== 0) problems.push(`engine exited with ${exitCode}`);
 problems.push(...fatalMarkers(log));
 if (!Module.FS.analyzePath('/work/pdflatex.fmt').exists) problems.push('no fmt produced');
+for (const path of refusedInFormat(TEXMF, log)) problems.push(`the licence of ${path} does not allow it`);
 
 if (problems.length > 0) {
   console.error('[build-fmt] FAILED:');

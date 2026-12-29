@@ -8,7 +8,7 @@
  *                                 [--license path/to/LICENSE.TL] [--skip-license]
  *
  * Output layout (release/):
- *   pdflatex-emscripten.tar.gz       — pdflatex/{js,wasm} + NOTICE + LICENSE.TL
+ *   pdflatex-emscripten.tar.gz       — pdflatex/{js,wasm} + NOTICE + licence texts
  *   xelatex-emscripten.tar.gz        — xelatex/{js,wasm}
  *   lualatex-emscripten.tar.gz       — lualatex/{js,wasm}
  *   bibtexu-emscripten.tar.gz        — bibtexu/{js,wasm}
@@ -18,6 +18,8 @@
  *   icudt78l.dat.gz                  — ICU data (single gzipped file)
  *   texmf.tar.gz                     — full TDS bundle (from scripts/pack-tds.mjs)
  *   texmf-core-<engine>.tar.gz       — per-engine core TDS bundle (idem)
+ *   texmf-<engine>.tar.gz            — full bundle for one engine (idem)
+ *   texmf-languages-<engine>.tar.gz  — languages, to load next to a core bundle (idem)
  *   checksums.json                   — { version, generatedAt, assets: { name: { size, sha256 } } }
  *
  * The TDS bundles are NOT re-packed here: `scripts/pack-tds.mjs` already
@@ -31,6 +33,7 @@
  * engine's name so consumers can untar straight into `<dest>/`.
  */
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
@@ -48,6 +51,8 @@ import { parseArgs } from 'node:util';
 import { createGzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
+
+import { ENGINE_FILES, engineLicences } from './tds/notices.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -88,6 +93,14 @@ async function main() {
 
   const license = await loadTexLiveLicense(values.license, values['skip-license'], artifactsDir);
 
+  const commit = texliveCommit();
+  const bundles = findTdsBundles(artifactsDir);
+  // The raw tree is no substitute: it has programs for a computer and no licence texts.
+  if (bundles.length === 0 && existsSync(join(artifactsDir, 'texmf'))) {
+    console.error('pack-release: the TeX tree is not packed. Run scripts/pack-tds.mjs first.');
+    process.exit(1);
+  }
+
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });
 
@@ -101,16 +114,12 @@ async function main() {
       const files = await collectFiles(engineDir);
       if (files.length === 0) continue;
       assertNoEmptyFiles(files, `${engine}/${target}`);
-      // Regenerated on every pack — a stale NOTICE/LICENSE.TL from an earlier
-      // run must not end up as a duplicate tar entry.
-      const staged = files.filter((f) => f.rel !== 'NOTICE' && f.rel !== 'LICENSE.TL');
-      staged.push({
-        rel: 'NOTICE',
-        content: Buffer.from(noticeText(engine, license !== null), 'utf8'),
-      });
-      // The engine binaries are derived works of TeX Live: its license file
-      // travels with them, not just a pointer to it.
-      if (license) staged.push({ rel: 'LICENSE.TL', content: license });
+      // Regenerated on every pack: a stale file from an earlier run must not end
+      // up as a duplicate tar entry.
+      const staged = files.filter((f) => !ENGINE_FILES.includes(f.rel));
+      for (const [rel, content] of engineLicences(engine, { version, commit, license })) {
+        staged.push({ rel, content });
+      }
       const archive = join(outDir, `${engine}-${target}.tar.gz`);
       await writeTarGz(archive, staged, `${engine}/${target}/`);
       assets[`${engine}-${target}.tar.gz`] = await hashAndSize(archive);
@@ -127,34 +136,12 @@ async function main() {
     console.log('packed icudt78l.dat.gz');
   }
 
-  const bundles = findTdsBundles(artifactsDir);
   for (const { name, path } of bundles) {
     assertNonEmptyFile(path);
     const dest = join(outDir, name);
     await copyFile(path, dest);
     assets[name] = await hashAndSize(dest);
     console.log(`staged ${name} (${(assets[name].size / 1024 / 1024).toFixed(1)} MB)`);
-  }
-
-  // Fallback for trees packed without pack-tds.mjs: publish the raw TDS as the
-  // full bundle rather than shipping a release with no TeX tree at all. The
-  // per-engine core bundles can only come from pack-tds (they need the
-  // scripts/data/core-tier.* pattern lists), so say so.
-  const texmfDir = join(artifactsDir, 'texmf');
-  if (bundles.length === 0 && existsSync(texmfDir) && statSync(texmfDir).isDirectory()) {
-    const files = await collectFiles(texmfDir);
-    if (files.length > 0) {
-      // No empty-file assertion here: TeX Live legitimately ships zero-byte
-      // files (tex/latex/standalone/standalone.tex), and dropping them would
-      // break kpathsea lookups.
-      const dest = join(outDir, 'texmf.tar.gz');
-      await writeTarGz(dest, files, 'texmf/');
-      assets['texmf.tar.gz'] = await hashAndSize(dest);
-      console.log(
-        `packed texmf.tar.gz (${files.length} files) — run scripts/pack-tds.mjs ` +
-          `--tier core --engine <id> for the per-engine core bundles`,
-      );
-    }
   }
 
   const checksums = {
@@ -237,15 +224,16 @@ function assertNonEmptyFile(path) {
 
 /**
  * TDS bundles produced by scripts/pack-tds.mjs. Names are the published
- * contract: `texmf.tar.gz` (full) and `texmf-core-<engine>.tar.gz` (the tier a
- * mobile app preloads). Brotli siblings stay out of the release — WebKit has
+ * contract: `texmf.tar.gz` (full), `texmf-core-<engine>.tar.gz` (the tier a
+ * mobile app preloads), `texmf-languages-<engine>.tar.gz` (what it adds for other
+ * languages) and `texmf-<engine>.tar.gz` (all that the engine can read). Brotli siblings stay out of the release — WebKit has
  * no DecompressionStream('br'), so the gzip bundle is the one every target can
  * unpack.
  */
 function findTdsBundles(artifactsDir) {
   const found = [];
   for (const name of readdirSync(artifactsDir).sort()) {
-    if (name === 'texmf.tar.gz' || /^texmf-core-[A-Za-z0-9]+\.tar\.gz$/.test(name)) {
+    if (/^texmf(-(core|languages))?(-[A-Za-z0-9]+)?\.tar\.gz$/.test(name)) {
       const path = join(artifactsDir, name);
       if (statSync(path).isFile()) found.push({ name, path });
     }
@@ -307,19 +295,19 @@ async function gzipFile(srcPath, dstPath) {
   await pipeline(createReadStream(srcPath), createGzip({ level: 9 }), createWriteStream(dstPath));
 }
 
-function noticeText(component, hasLicense) {
-  const where = hasLicense
-    ? 'See LICENSE.TL, shipped beside this NOTICE,'
-    : 'See LICENSE.TL in a TeX Live installation root';
-  return (
-    `${component} — compiled to WebAssembly from TeX Live sources\n` +
-    `(https://tug.org/texlive/, github.com/TeX-Live/texlive-source).\n\n` +
-    `The binary in this archive is a derived work of TeX Live and retains\n` +
-    `its upstream licenses (predominantly LPPL, GPL family, and\n` +
-    `engine-specific terms). ${where}\n` +
-    `for the full per-component breakdown. The texlive-wasm wrapper\n` +
-    `library and build scripts are MIT-licensed.\n`
+/** The commit of TeX Live that the engines are built from. The submodule can be empty. */
+function texliveCommit() {
+  const { stdout } = spawnSync('git', ['ls-tree', 'HEAD', 'vendor/texlive-source'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  const [, commit] = /^160000 commit ([0-9a-f]{40})\t/.exec(stdout ?? '') ?? [];
+  if (commit) return commit;
+  console.error(
+    'pack-release: git does not name the commit of vendor/texlive-source, which every NOTICE\n' +
+      '  needs. Pack from a git checkout of this repository.',
   );
+  process.exit(1);
 }
 
 async function writeTarGz(dstPath, files, prefix) {

@@ -36,6 +36,7 @@ const SMOKES = [
   ['biblatex',  'smoke-biblatex.mjs', false],
   ['biber',     'smoke-biber.mjs', false],
   ['csl',       'smoke-csl.mjs', false],
+  ['packages',  'smoke-packages.mjs', false],
   ['wasi',      'smoke-wasi-compile.mjs', true],
 ];
 

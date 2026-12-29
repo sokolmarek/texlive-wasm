@@ -192,33 +192,7 @@ du -sh /workspace/engine-artifacts/texmf
 
 echo
 echo "[+] generating ls-R (kpathsea filename database)..."
-node -e "
-const { readdirSync, statSync, writeFileSync } = require('node:fs');
-const ROOT = process.argv[1];
-const lines = ['% ls-R -- filename database for kpathsea; do not change this line.'];
-function walk(rel) {
-  const abs = ROOT + (rel ? '/' + rel : '');
-  let entries;
-  try { entries = readdirSync(abs); } catch { return; }
-  const files = []; const dirs = [];
-  for (const e of entries) {
-    try {
-      const st = statSync(abs + '/' + e);
-      if (st.isDirectory()) { files.push(e); dirs.push(e); }
-      else if (st.isFile()) { files.push(e); }
-    } catch {}
-  }
-  if (files.length) {
-    lines.push('');
-    lines.push('./' + rel + ':');
-    for (const f of files) lines.push(f);
-  }
-  for (const d of dirs) walk(rel ? rel + '/' + d : d);
-}
-walk('');
-writeFileSync(ROOT + '/ls-R', lines.join('\n') + '\n');
-console.log('  ls-R: ' + lines.length + ' entries, ' + Math.round(lines.join('\n').length/1024) + ' KB');
-" "$TARGET"
+node "$REPO_ROOT/scripts/ls-r.mjs" "$TARGET"
 
 echo
 echo "TDS ready at $TARGET ($(du -sh "$TARGET" | awk '{print $1}'))"
@@ -227,3 +201,5 @@ echo "Notes:"
 echo "- The bundled .fmt files were built by Ubuntu's pdflatex and are NOT"
 echo "  binary-compatible with our wasm pdflatex. Run scripts/build-fmt.mjs"
 echo "  to rebuild them with our engine."
+echo "- node scripts/add-packages.mjs adds languages, the classes of publishers"
+echo "  and more fonts. Run it before build-fmt.mjs."

@@ -165,7 +165,11 @@ describe('createBundleFs', () => {
 describe('detectFormat', () => {
   const tarBytes = buildTar([{ path: 'texmf/a', content: 'x' }]);
 
-  it('detects by URL suffix first', () => {
+  it('believes the bytes before the name: the browser may have unpacked the archive', () => {
+    expect(detectFormat('https://x/y.tar.gz', tarBytes)).toBe('raw');
+  });
+
+  it('detects by URL suffix when the bytes say nothing', () => {
     expect(detectFormat('https://x/y.tar.gz', new Uint8Array())).toBe('gzip');
     expect(detectFormat('https://x/y.tgz', new Uint8Array())).toBe('gzip');
     expect(detectFormat('https://x/y.tar.br', new Uint8Array())).toBe('br');

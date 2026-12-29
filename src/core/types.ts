@@ -40,9 +40,8 @@ export interface EngineConfig {
    */
   allowUnverifiedAssets?: boolean;
   /**
-   * URL of `icudt78l.dat` (ICU locale data). Only used by ICU engines
-   * (xelatex, bibtexu); without it, locale-specific ICU APIs return
-   * U_MISSING_RESOURCE_ERROR but basic operation still works.
+   * URL of `icudt78l.dat` (ICU locale data). Only the ICU engines need it
+   * (xelatex, bibtexu): without it they end with exit code 3.
    */
   icuDataUrl?: string;
   /** When supplied, FETCHFS uses this as the CDN base for long-tail packages. */
@@ -63,8 +62,23 @@ export interface EngineConfig {
    * artifacts without the backend.
    */
   lazyTds?: boolean;
+  /**
+   * How much memory pdfLaTeX may use to remember states of a compile. The next
+   * run goes on from the last state that an edit did not touch, and gives the same
+   * result as a run from the start, except for the time: TeX looks at the clock once,
+   * when it starts, so a run that goes on keeps the time of the first one. That shows
+   * in `\time` and in the creation date of the PDF. On another day a run always starts
+   * from the beginning. `false` turns it off, also after a run that was cancelled; the
+   * default is 160 MB.
+   */
+  restorePoints?: false | { maxBytes?: number };
   /** Whether to use a Web Worker (default: true in browser, false in Node). */
   useWorker?: boolean;
+  /**
+   * Stops loading the engine; `createEngine()` then rejects. Once it is there, only
+   * the `signal` of a run matters.
+   */
+  signal?: AbortSignal;
   /** Verbosity for engine stdout/stderr piped through the wrapper. */
   verbose?: 'silent' | 'info' | 'debug';
   /**
@@ -80,6 +94,11 @@ export interface FileInput {
   content: string | Uint8Array;
 }
 
+/**
+ * One run of an engine. pdfLaTeX can go on from the middle of an earlier run, and the
+ * time in the document is then still that of the first one, see
+ * `EngineConfig.restorePoints`.
+ */
 export interface RunOptions {
   /** argv after the program name. e.g. ['--no-shell-escape', 'main.tex']. */
   args: string[];
@@ -96,18 +115,25 @@ export interface RunOptions {
    */
   env?: Record<string, string>;
   /**
-   * Maximum wall-clock time before the run is aborted, in ms. The engine
-   * runs synchronously inside its worker, so aborting terminates the worker
-   * — the handle is unusable afterwards and must be recreated.
+   * Maximum wall-clock time before the run is stopped, in ms. See `signal` for
+   * what that does to the handle.
    */
   timeoutMs?: number;
   /**
-   * Cancels the run. Like `timeoutMs`, cancellation terminates the worker
-   * (callMain cannot be interrupted), so the handle is unusable afterwards.
+   * Stops the run, which then rejects. pdfLaTeX listens between two commands, and
+   * its handle can be used again: with restore points the next run even goes on where
+   * this one stopped.
+   * The other engines, and a macro that never ends, can only be stopped with their
+   * worker. Ask `isReady()` which of the two it was.
    * Consumed on the main thread — an AbortSignal is not structured-cloneable
    * and never crosses the worker boundary.
    */
   signal?: AbortSignal;
+  /**
+   * Stops pdfLaTeX when it has written this many bytes in one run, before a macro
+   * that prints without end fills the memory. Default: no limit.
+   */
+  maxOutputBytes?: number;
   /**
    * If true (default), the worker parses missing-file errors out of the .log
    * after a failed compile, asks the VFS backends for those paths, writes
@@ -117,6 +143,33 @@ export interface RunOptions {
    * cheap to consult (local TauriFS reads, warm OPFS cache).
    */
   lazyFetch?: boolean | { maxRetries?: number };
+  /**
+   * Called while pdfLaTeX still works, with the pages that are done: after an edit
+   * once, as soon as the page with the edit is there, otherwise now and then. Only
+   * when the whole document takes a second longer, and only from an engine with
+   * restore points.
+   */
+  onPreview?: (preview: Preview) => void;
+  /** The page somebody looks at. A preview waits until it is there. */
+  previewPage?: number;
+  /** Called up to ten times a second while the engine works. The result has it all. */
+  onProgress?: (progress: Progress) => void;
+}
+
+export interface Progress {
+  /** What the engine printed since the last call. */
+  output: string;
+  /** The pages that are done. Only from an engine with restore points. */
+  pages?: number;
+}
+
+/**
+ * A complete PDF file, but only the first pages of the document. What LaTeX writes
+ * at the very end is missing: TikZ keeps its transparency there, for example.
+ */
+export interface Preview {
+  pdf: Uint8Array;
+  pages: number;
 }
 
 export interface RunResult {
@@ -125,9 +178,11 @@ export interface RunResult {
   stderr: string;
   /**
    * Files the engine PRODUCED under /project, keyed by path. Inputs the
-   * caller supplied are not echoed back unless the engine rewrote them with
-   * different bytes — on a multi-pass compile the project's images and fonts
-   * would otherwise cross the worker boundary once per pass.
+   * caller supplied are not echoed back: on a multi-pass compile the project's
+   * images and fonts would otherwise cross the worker boundary once per pass. The
+   * same goes for an .aux file and the like that came out as it went in, so a
+   * caller sees when nothing changes any more. The PDF, the log and the SyncTeX
+   * file are always here if the run made them, also when `files` had the same.
    */
   outputs: Map<string, Uint8Array>;
   /** Convenience: concatenated TeX `.log` if present. */
@@ -142,6 +197,8 @@ export interface RunResult {
    * TDS copy — the eager fallback is correct but costs hundreds of MB.
    */
   lazyTds?: boolean;
+  /** The share of the work, 0 to 1, that was taken over from the last run. */
+  reused?: number;
 }
 
 export interface LogEntry {
@@ -191,6 +248,11 @@ export interface EngineHandle {
   readonly config: Readonly<EngineConfig>;
   /** Direct argv invocation. */
   run(options: RunOptions): Promise<RunResult>;
+  /**
+   * Adds files to the TeX tree of a running engine, by their path in it, such as
+   * `tex/latex/siunitx/siunitx.sty`. A font also needs its line in a font map.
+   */
+  addFiles(files: FileInput[]): Promise<void>;
   /** Release the worker and any allocated WASM heap. */
   dispose(): Promise<void>;
   /** Whether the underlying worker/module has been instantiated. */

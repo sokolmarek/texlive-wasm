@@ -17,6 +17,8 @@ export default defineConfig({
     host: host || false,
     hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
     watch: { ignored: ['**/src-tauri/**'] },
+    // The library is linked from the root of the repository, with its worker.
+    fs: { allow: ['../..'] },
   },
   envPrefix: ['VITE_', 'TAURI_'],
   build: {
