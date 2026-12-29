@@ -186,15 +186,51 @@ describe('a state that does not fit the document any more', () => {
     expect(result).toMatchObject({ success: true, passes: 2, ran: 'tex tex' });
   });
 
-  it('costs one pass when the error is in the document', async () => {
+  it('is given up when TeX stops at it in the second pass', async () => {
+    const cites = (style: string, more = '') =>
+      book(`${more}\\cite{a}\\bibliographystyle{${style}}`);
+    const natbib = '\\usepackage{natbib}';
+    const runs = await follow([
+      cites('plain'),
+      cites('plainnat', natbib),
+      cites('plainnat', `${natbib}text`),
+    ]);
+    expect(runs).toEqual(['tex bibtex tex tex', 'tex bibtex tex tex bibtex tex tex', 'tex']);
+  });
+
+  it.each([
+    ['a macro of its own', { 'one.tex': '\\mUnknown' }],
+    ['one half written', { 'one.tex': 'text \\newpage \\left( \\mUnk' }],
+    ['a file of numbers', { 'one.tex': '\\mUnknown', 'data.csv': '1,2' }],
+  ])('stays when the error is %s in the text', async (_name, chapter) => {
     const compile = setup();
-    const { state } = await compile(named('\\mOld'));
+    const main = { 'main.tex': '\\def\\mOld{}\\list{toc}\\include{one}', 'data.csv': '1' };
+    const { state } = await compile({ ...main, 'one.tex': '\\entry{\\mOld}' });
     for (let i = 0; i < 2; i++) {
-      const result = await compile(named('\\mOld', '\\mUnknown'), state);
-      expect(result).toMatchObject({ success: false, exitCode: 1, passes: 2, ran: 'tex tex' });
-      expect(result.log).toContain('\\mUnknown');
+      const result = await compile({ ...main, ...chapter }, state);
+      // Another start would take the restore points of pdfLaTeX with it.
+      expect(result).toMatchObject({ success: false, exitCode: 1, passes: 1, ran: 'tex' });
+      expect(result.log).toContain('\\mUnk');
     }
-    expect(await compile(named('\\mOld'), state)).toMatchObject({ success: true, passes: 1 });
+    const repaired = await compile({ ...main, 'one.tex': 'text \\entry{\\mOld}' }, state);
+    expect(repaired).toMatchObject({ success: true, passes: 1 });
+  });
+
+  it.each([
+    ['main.tex', '\\input{macros}\\begin{document}\\mNew', ''],
+    ['one.tex', 'text\n\\newcommand\\mNew{}', ''],
+    ['one.tex', '\\let\\mNew=x', ''],
+    ['setup.tex', '\\usepackage[\nnumbers,\n]{some}', ''],
+    ['some.sty', '\\@ifundefined{x}{}{}', ''],
+  ])('is given up after an error when %s defines something else', async (path, now) => {
+    const compile = setup();
+    const main = { 'main.tex': '\\begin{document}\\include{one}', 'one.tex': '1' };
+    const { state } = await compile({ ...main, [path]: '\\begin{document}\\include{one} \\relax' });
+    const result = await compile(
+      { ...main, 'one.tex': '\\mUnknown', [path]: `${now}\\mUnknown` },
+      state,
+    );
+    expect(result).toMatchObject({ success: false, ran: expect.stringMatching(/^tex tex$/) });
   });
 
   it('is given up together with the same files in the folder', async () => {

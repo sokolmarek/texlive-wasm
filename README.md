@@ -205,7 +205,8 @@ bibliography are known then, and an edit that does not change them takes one pas
   IndexedDB for example.
 - It has no sources, not even a `.bib` or `.sty` that the document itself writes. Those come from
   `files` and from the document every time.
-- When the first pass fails, the compile starts once more without it.
+- When a pass fails and the packages or macros of the document have changed since, the compile
+  starts once more without it.
 - After an error there is no `state`. Go on with the last one.
 
 A timeout can cost the engine, because a macro that never ends stops only with it. When

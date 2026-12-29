@@ -81,7 +81,8 @@ export interface LatexmkOptions {
    * an edit of the text usually takes one pass instead of two or three.
    *
    * A compile with errors returns no state. The one before it can be used until there
-   * is a new one: at worst it does not fit the document any more, which costs one pass.
+   * is a new one. When it does not fit the document any more, because another package or
+   * macro is used, an error starts the compile once more without it.
    */
   previous?: LatexmkState;
   /**
@@ -141,6 +142,8 @@ export interface LatexmkState {
   replaced: Map<string, Uint8Array>;
   /** What the bibliography was made from. */
   bibliography: string | null;
+  /** The packages and macros of the document, on which it depends whether `files` fit it. */
+  definitions: string;
 }
 
 const RERUN_PATTERNS = [
@@ -230,6 +233,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   let lastAux: string | null = null;
   let pass = 0;
   let left = maxPasses;
+  let restarted = false;
   let exitCode = 0;
   /** Of a tool. A later pass of TeX does not make it good. */
   let toolError = 0;
@@ -239,6 +243,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
     return halt && code !== 0;
   };
 
+  const definitions = definitionsOf(given, base);
   let sources = given;
   // The folder of the project as it is now: the caller's files overlaid with all
   // generated ones so far (fresh .aux/.bbl/.ind win over any same-named input).
@@ -297,11 +302,15 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       // The last pass counts: what the first one misses can be there by then.
       exitCode = result.exitCode;
       if (exitCode !== 0 && (halt || !result.outputs.has(isXetex ? xdvPath : pdfPath))) {
-        if (pass > 1 || !last) break;
-        // An old table of contents can use a command that the document no longer has.
-        // The caller would keep its state after an error, and never get out of it. The
-        // same file can lie in its folder. The state does not have it if it came out as
-        // the caller gave it, or if the document does without that list just now.
+        // An old table of contents can use a command that the document no longer has, and
+        // natbib stops in the second pass at what plain BibTeX left. The caller would keep
+        // its state after an error, and never get out of it. While the definitions are
+        // those that the state was made with, it is not to blame. Then a new start would
+        // only cost time and the restore points, at every half-written command.
+        if (restarted || !last || last.definitions === definitions) break;
+        restarted = true;
+        // The same file can lie in the caller's folder. The state does not have it if it
+        // came out as the caller gave it, or if the document does without that list just now.
         const made = new Set([
           ...ofTools.keys(),
           ...writtenByTex(given, base),
@@ -458,6 +467,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       files,
       replaced,
       bibliography: lastBib,
+      definitions,
     };
   }
   return result;
@@ -514,6 +524,35 @@ function writtenByTex(files: Files, jobname: string): Set<string> {
     }
   }
   return names;
+}
+
+const PREAMBLE = /\\(?:usepackage|RequirePackage|documentclass|PassOptionsTo\w+)/;
+const DEFINITION =
+  /^.*\\(?:(?:(?:re)?new|provide)(?!page|line|block)|[egx]?def|let(?![a-zA-Z])|(?:New|Renew|Provide|Declare|Define)[A-Z]|use\w*theme|usetikzlibrary|(?:input|include)(?![a-zA-Z])).*$/gm;
+
+/**
+ * What an old generated file can stumble over when it changes: preambles, packages, and
+ * the lines that define something in the text. Better too much than too little. Of the
+ * generated files that lie in the folder only the names count.
+ */
+function definitionsOf(files: Files, jobname: string): string {
+  const found: string[] = [];
+  for (const [path, text] of textsOf(files, /./)) {
+    if (NO_TEXT.test(path) || /\.(?:bib|bst)$/i.test(path)) continue;
+    const isTex = /\.(?:tex|ltx)$/i.test(path);
+    if (path.endsWith('.aux') || (path.startsWith(`${jobname}.`) && !isTex && !SOURCE.test(path))) {
+      found.push(path);
+      continue;
+    }
+    // A table of numbers defines nothing, and can be large.
+    if (!text.includes('\\')) continue;
+    const document = text.indexOf('\\begin{document}');
+    const whole = document < 0 && (!isTex || PREAMBLE.test(text));
+    const preamble = whole ? text : text.slice(0, Math.max(0, document));
+    const lines = whole ? [] : (text.slice(preamble.length).match(DEFINITION) ?? []);
+    if (preamble || lines.length > 0) found.push(path, preamble, ...lines);
+  }
+  return found.join('\n');
 }
 
 /** Sorted, because the caller may name its files in another order each time. */

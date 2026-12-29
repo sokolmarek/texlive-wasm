@@ -6,7 +6,7 @@
  *
  * It knows \include, \input, \cite, \index and filecontents. \entry{x} is a line for the
  * lists, and \list{toc} is where main.toc is printed. A macro is called \mSomething, and
- * \def\mSomething makes it known.
+ * \def\mSomething makes it known. {natbib} stops at what another \bibliographystyle left.
  */
 import type { EngineHandle, EngineId, RunOptions } from '../src/core/types';
 
@@ -56,7 +56,16 @@ function typeset(files: Texts, wrote: Texts): number {
     ...all(text, 'cite').map((key) => `\\citation{${key}}`),
     ...all(text, 'entry').map((entry) => `\\@writefile{toc}{${entry}}`),
   ];
-  const aux = [`\\bibcite{${all(read('main.bbl'), 'bibitem')}}`, ...toAux(main)];
+  const natbib = main.includes('{natbib}');
+  if (natbib && read('main.aux').includes('\\natcite{plain ')) {
+    wrote.set('main.log', '! Package natbib Error: Bibliography not compatible');
+    return 1;
+  }
+  const aux = [
+    `\\${natbib ? 'nat' : 'bib'}cite{${all(read('main.bbl'), 'bibitem')}}`,
+    ...all(main, 'bibliographystyle').map((style) => `\\bibstyle{${style}}`),
+    ...toAux(main),
+  ];
   const body = main
     .replace(/\\input\{(.*?)\}/g, (_, path) => read(path))
     .replace(/\\include\{(.*?)\}/g, (_, chapter) => {
@@ -101,7 +110,9 @@ export function smallLatex() {
   const handles = {
     tex: tool('pdflatex', 'tex', typeset),
     bibtex: tool('bibtexu', 'bibtex', (files, wrote) => {
-      wrote.set('main.bbl', cited(files, 'main.aux').map(entry(files)).join('\n'));
+      const [style] = all(files.get('main.aux')!, 'bibstyle');
+      const keys = cited(files, 'main.aux').map((key) => (style ? `${style} ${key}` : key));
+      wrote.set('main.bbl', keys.map(entry(files)).join('\n'));
       return 0;
     }),
     biber: tool('biber', 'biber', (files, wrote) => {
