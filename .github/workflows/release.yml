@@ -201,7 +201,7 @@ jobs:
       # (web2c/*/*.fmt) — no separate format asset to keep in sync.
       # --no-brotli: the release publishes the gzip only (WebKit has no
       # DecompressionStream('br')), and brotli-11 on this tree costs minutes per
-      # bundle — four of them here.
+      # bundle.
       - name: pack TDS bundles
         run: |
           node scripts/pack-tds.mjs --no-brotli
@@ -309,11 +309,18 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
 
-  # npm trusted publishing (OIDC) — no NPM_TOKEN secret anywhere. One-time
-  # setup on npmjs.com: trusted publisher for repo sokolmarek/texlive-wasm,
-  # workflow release.yml, with "publish only via trusted publisher" enabled.
-  # Provenance attestations are generated automatically under trusted
-  # publishing (requires npm CLI >= 11.5.1).
+  # npm trusted publishing (OIDC): no NPM_TOKEN secret anywhere. The owner of the
+  # package sets it up once on npmjs.com, under Settings > Trusted publishing:
+  #
+  #   - Delete a connection to another repository. npm cannot change one.
+  #   - Add GitHub Actions, sokolmarek/texlive-wasm, workflow release.yml, no
+  #     environment.
+  #   - Allow `npm publish` in it, which is not on by default. `npm dist-tag` can be
+  #     allowed as well, for the second tag of the last step.
+  #
+  # A new connection ends after two days without a successful publish, so this
+  # comes right before the first release. When it was wrong, correct it and run this
+  # workflow by hand with the tag and publish_only.
   #
   # Runs only after the engine assets are live on the GitHub Release, so a
   # freshly published wrapper can always `download-assets` its own tag.
@@ -342,12 +349,13 @@ jobs:
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6
         with:
-          node-version: 20
+          # Trusted publishing needs Node 22.14 or newer.
+          node-version: 24
           cache: npm
           registry-url: 'https://registry.npmjs.org'
 
-      # Trusted publishing needs npm >= 11.5.1; node 20 bundles npm 10.x.
-      - run: npm install -g 'npm@^11.5.1'
+      # Trusted publishing needs npm 11.5.1, and 11.21.0 to move a dist-tag.
+      - run: npm install -g 'npm@^11.21.0'
 
       - run: npm ci
 
@@ -366,12 +374,13 @@ jobs:
           fi
 
       - name: publish to npm
-        # Dist-tag policy: stable versions publish as `latest`; prereleases
-        # (-alpha/-beta/…) publish under `next`, so `npx @typeward/texlive-wasm`
-        # and a bare `npm install @typeward/texlive-wasm` never resolve a
-        # prerelease by accident. npm also REFUSES to publish a prerelease
-        # without an explicit --tag, so this is a hard requirement, not just
-        # our policy.
+        # Dist-tags (scripts/dist-tags.mjs): a stable version is `latest`, a
+        # prerelease `next`. While npm has no stable version, a prerelease is
+        # `latest` too, or a bare `npm install @typeward/texlive-wasm` would get an
+        # older one.
+        #
+        # `npm publish` can set one tag only. The other one needs a permission of
+        # its own, and a release does not fail for it.
         #
         # Idempotent: npm versions are immutable, so re-running a release whose
         # publish already succeeded gets "403 cannot publish over the previously
@@ -385,9 +394,11 @@ jobs:
             echo "::notice::$pkg_name@$pkg_version is already on npm — nothing to publish"
             exit 0
           fi
-          case "$pkg_version" in
-            *-*) dist_tag=next ;;
-            *)   dist_tag=latest ;;
-          esac
-          echo "publishing $pkg_name@$pkg_version (dist-tag: $dist_tag)"
-          npm publish --access public --tag "$dist_tag"
+          tags=$(node scripts/dist-tags.mjs)
+          read -r first others <<< "$tags"
+          echo "publishing $pkg_name@$pkg_version (dist-tags: $tags)"
+          npm publish --access public --tag "$first"
+          for tag in $others; do
+            npm dist-tag add "$pkg_name@$pkg_version" "$tag" ||
+              echo "::warning::npm did not set the dist-tag $tag. The owner can: npm dist-tag add $pkg_name@$pkg_version $tag"
+          done
