@@ -6,7 +6,7 @@
  *   2. Mid level:  Engine wrappers (PdfLatex, XeLatex, LuaLatex) — typed args.
  *   3. High level: latexmk() — multi-pass driver with auto bibtex/makeindex/rerun detection.
  *
- * The Tauri integration ('texlive-wasm/tauri') is a separate entry point so
+ * The Tauri integration ('@typeward/texlive-wasm/tauri') is a separate entry point so
  * web-only consumers don't pull in @tauri-apps/plugin-fs.
  */
 

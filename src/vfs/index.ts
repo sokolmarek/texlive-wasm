@@ -28,7 +28,7 @@ export interface DefaultBackendsOptions {
  * Order: BundleFS (in-memory core) → OPFS (when in a browser/PWA) → FETCHFS (CDN fallback).
  *
  * The TauriFS backend is *not* installed by default — the consumer opts in via
- * `withTauriFs(...)` from the `texlive-wasm/tauri` entry. That keeps web
+ * `withTauriFs(...)` from the `@typeward/texlive-wasm/tauri` entry. That keeps web
  * consumers from picking up a hard dep on @tauri-apps/plugin-fs.
  */
 export async function defaultBackends(

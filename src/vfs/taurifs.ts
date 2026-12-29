@@ -43,7 +43,7 @@ export async function createTauriFs(opts: TauriFsOptions): Promise<VfsBackend> {
   const fs = await import('@tauri-apps/plugin-fs').catch(() => null);
   if (!fs) {
     throw new Error(
-      'texlive-wasm/tauri: @tauri-apps/plugin-fs is not installed. ' +
+      '@typeward/texlive-wasm/tauri: @tauri-apps/plugin-fs is not installed. ' +
         'Add it as a dependency in your Tauri app.',
     );
   }

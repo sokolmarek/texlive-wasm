@@ -40,9 +40,8 @@ export interface EngineConfig {
    */
   allowUnverifiedAssets?: boolean;
   /**
-   * URL of `icudt78l.dat` (ICU locale data). Only used by ICU engines
-   * (xelatex, bibtexu). XeTeX only breaks lines of some languages differently
-   * without it, but bibtexu cannot sort and always ends with exit code 3.
+   * URL of `icudt78l.dat` (ICU locale data). Only the ICU engines need it
+   * (xelatex, bibtexu): without it they end with exit code 3.
    */
   icuDataUrl?: string;
   /** When supplied, FETCHFS uses this as the CDN base for long-tail packages. */

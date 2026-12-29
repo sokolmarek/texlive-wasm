@@ -1,7 +1,7 @@
 {
   "name": "@typeward/texlive-wasm",
   "version": "0.2.5-alpha",
-  "description": "TeX Live in WebAssembly — pdflatex, xelatex, lualatex in the browser and on the edge. Offline-first, Tauri-friendly.",
+  "description": "TeX Live as WebAssembly: pdfLaTeX, XeLaTeX and LuaLaTeX, BibTeX, biber and makeindex, in the browser and in Tauri apps. Works offline.",
   "license": "MIT",
   "repository": {
     "type": "git",
