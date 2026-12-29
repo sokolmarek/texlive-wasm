@@ -21,7 +21,7 @@ artifacts into `public/texlive-wasm/` from one of:
 
 1. `engine-artifacts/` (developer build, `npm run engines:build`)
 2. A GitHub Release matching `package.json`'s version
-   (`npx texlive-wasm download-assets`)
+   (`npx @typeward/texlive-wasm download-assets`)
 
 ## What it does
 

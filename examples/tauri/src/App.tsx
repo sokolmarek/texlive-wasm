@@ -12,6 +12,9 @@ Hello from \\TeX{}Live 2026 on WebAssembly --- shipped inside a Tauri app.
 \\end{document}
 `;
 
+// A full URL, because the worker that loads the files has an address of its own.
+const asset = (path: string) => new URL(`texlive-wasm/${path}`, document.baseURI).href;
+
 export function App() {
   const [source, setSource] = createSignal(DEFAULT_SRC);
   const [pdfUrl, setPdfUrl] = createSignal<string | null>(null);
@@ -33,7 +36,8 @@ export function App() {
     try {
       if (!engine) {
         engine = new PdfLatex({
-          enginePath: '/texlive-wasm/pdflatex/emscripten/pdflatex.wasm',
+          enginePath: asset('pdflatex/emscripten/pdflatex.wasm'),
+          bundleUrl: asset('texmf-core-pdflatex.tar.gz'),
         });
       }
       setStatus('compiling...');
