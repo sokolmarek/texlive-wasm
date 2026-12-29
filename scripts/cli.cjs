@@ -81,10 +81,11 @@ function parseFlags(argv) {
     else if (a === '--assets' || a === '-a') flags.assets = argv[++i];
     else if (a === '--owner') flags.owner = argv[++i];
     else if (a === '--repo') flags.repo = argv[++i];
-    else if (a === '--force' || a === '-f') flags.force = true;
     else if (a === '--no-verify') flags.noVerify = true;
     else if (a === '--allow-version-mismatch') flags.allowVersionMismatch = true;
     else if (a === '--help' || a === '-h') flags.help = true;
+    // Not a folder of that name, which is what a mistyped option used to make.
+    else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
     else positional.push(a);
   }
   return { flags, positional };
@@ -111,7 +112,6 @@ function parseFlags(argv) {
       assets: flags.assets ? flags.assets.split(',').map((s) => s.trim()).filter(Boolean) : null,
       owner: flags.owner || REPO_OWNER,
       repo: flags.repo || REPO_NAME,
-      force: !!flags.force,
       verify: !flags.noVerify,
       allowVersionMismatch: !!flags.allowVersionMismatch,
     });

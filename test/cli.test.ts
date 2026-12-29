@@ -77,6 +77,14 @@ describe('download-assets', () => {
     expect(existsSync(join(dir, 'public/texlive-wasm/pdflatex-emscripten.tar.gz.txt'))).toBe(false);
   });
 
+  it('refuses an option that it does not know, instead of making a folder of that name', async () => {
+    release(`v${pkg.version}`, RELEASE);
+    const { code, stderr } = await cli('download-assets', '--asset', 'pdflatex-emscripten');
+    expect(code).toBe(1);
+    expect(stderr).toContain('unknown option --asset');
+    expect(existsSync(join(dir, '--asset'))).toBe(false);
+  });
+
   it('takes everything but the bundles whose files texmf.tar.gz has too', async () => {
     release(`v${pkg.version}`, RELEASE);
     const { code } = await cli('download-assets');
