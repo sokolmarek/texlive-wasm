@@ -197,6 +197,29 @@ describe('a state that does not fit the document any more', () => {
     expect(await compile(named('\\mOld'), state)).toMatchObject({ success: true, passes: 1 });
   });
 
+  it('is given up together with the same files in the folder', async () => {
+    const compile = setup();
+    const { state: older } = await compile(named('\\mOld'));
+    const { state } = await compile(named('\\mOld', '\\entry{y}'));
+    const whole = await compile(named('\\mNew'));
+    for (const { files } of [older!, state!]) {
+      const generated = Object.fromEntries([...files].map(([path, b]) => [path, text(b)!]));
+      const folder = { ...generated, ...named('\\mNew') };
+      const result = await compile(folder, state);
+      expect(result).toMatchObject({ success: true, pdf: whole.pdf, passes: 3 });
+      // The old files still lie there, and are known now.
+      expect(await compile(folder, result.state)).toMatchObject({ pdf: whole.pdf, passes: 1 });
+    }
+  });
+
+  it('is given up together with what a tool left in the folder', async () => {
+    const compile = setup();
+    const { state } = await compile({ 'main.tex': 'text' });
+    const folder = book('\\cite{a}', { 'main.bbl': '\\mOld' });
+    const { 'main.bbl': _, ...sources } = folder;
+    expect((await compile(folder, state)).pdf).toBe((await compile(sources)).pdf);
+  });
+
   it('is not blamed for an error in a later pass', async () => {
     const compile = setup();
     const { state } = await compile(book('\\cite{a}'));

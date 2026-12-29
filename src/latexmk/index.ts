@@ -209,25 +209,23 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   // What a run reads as an earlier one left it. A source that the document writes itself
   // is none of that: LaTeX would take the old one for a file of the user and leave it.
   const embedded = embeddedFiles(opts.files, base);
-  const isKept = (path: string) =>
-    [bblPath, idxPath, indPath].includes(path) ||
-    !(results.has(path) || SOURCE.test(path) || embedded.has(path));
+  // What a tool made counts for as long as that tool is wanted.
+  const ofTools = new Map([
+    [bblPath, needBibtex || needBiber],
+    [indPath, needMakeindex],
+  ]);
+  const isKept = (path: string): boolean =>
+    ofTools.get(path) ?? !(results.has(path) || SOURCE.test(path) || embedded.has(path));
 
-  const previous =
-    opts.previous?.mainTex === opts.mainTex &&
-    opts.previous.engine === opts.engine &&
-    isNewest(opts.previous, given)
+  const last =
+    opts.previous?.mainTex === opts.mainTex && opts.previous.engine === opts.engine
       ? opts.previous
       : null;
+  const previous = last && isNewest(last, given) ? last : null;
   let outputs = new Map([...(previous?.files ?? [])].filter(([path]) => isKept(path)));
-  // What a tool made counts for as long as that tool is wanted.
-  if (!needBibtex && !needBiber) outputs.delete(bblPath);
-  if (!needMakeindex) outputs.delete(indPath);
   let lastBib = (outputs.has(bblPath) && previous?.bibliography) || null;
   let lastIdx = outputs.has(indPath) ? exactly(outputs.get(idxPath)!) : null;
   let lastAux: string | null = null;
-  /** Whether the next pass finds what the last compile left. */
-  let resumes = previous !== null;
   let pass = 0;
   let left = maxPasses;
   let exitCode = 0;
@@ -239,11 +237,12 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
     return halt && code !== 0;
   };
 
+  let sources = given;
   // The folder of the project as it is now: the caller's files overlaid with all
   // generated ones so far (fresh .aux/.bbl/.ind win over any same-named input).
   // An engine does not return an .aux file that came out as the caller gave it, so
   // whoever wants to know what is in one has to look here.
-  const folder = () => new Map([...given, ...outputs].filter(([path]) => !results.has(path)));
+  const folder = () => new Map([...sources, ...outputs].filter(([path]) => !results.has(path)));
   const materialize = (): FileInput[] =>
     [...folder()].map(([path, content]) => ({ path, content }));
 
@@ -280,8 +279,6 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   try {
     while (left-- > 0) {
       pass++;
-      const resumed = resumes;
-      resumes = false;
       const before = folder();
       const result = await tex.compile({
         mainTex: opts.mainTex,
@@ -298,9 +295,17 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       // The last pass counts: what the first one misses can be there by then.
       exitCode = result.exitCode;
       if (exitCode !== 0 && (halt || !result.outputs.has(isXetex ? xdvPath : pdfPath))) {
-        if (!resumed) break;
+        if (pass > 1 || !last) break;
         // An old table of contents can use a command that the document no longer has.
-        // The caller would keep its state after an error, and never get out of it.
+        // The caller would keep its state after an error, and never get out of it. The
+        // same file can lie in its folder, under a name that nobody else gives to one.
+        sources = new Map(
+          [...given].filter(([path]) => {
+            const ofTex = path.endsWith('.aux') || path.startsWith(`${base}.`);
+            const made = ofTools.has(path) || (ofTex && last.files.has(path));
+            return !(made && isKept(path));
+          }),
+        );
         outputs.clear();
         lastBib = null;
         lastIdx = null;
@@ -386,7 +391,8 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       // One pass is enough when it left everything as the last compile did. The .aux
       // files do not tell that alone: a list that is printed for the first time, or
       // again, is not in them. Later passes find what the one before wrote.
-      const stable = resumed ? !changes(before, result.outputs).some(isKept) : aux === lastAux;
+      const stable =
+        pass === 1 && previous ? !changes(before, result.outputs).some(isKept) : aux === lastAux;
       lastAux = aux;
       // A fresh .bbl/.ind must be folded in by at least one more pass.
       if (helpersRan) continue;
