@@ -10,6 +10,8 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'n
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
+import { LATEX, formatProblems } from './tds/formats.mjs';
+
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TEXMF = join(REPO_ROOT, 'engine-artifacts/texmf');
 const ENGINE_JS = join(REPO_ROOT, 'engine-artifacts/lualatex/emscripten/lualatex.js');
@@ -73,11 +75,12 @@ console.error(`[build-lualatex-fmt] exit=${exitCode} in ${Date.now() - t0}ms`);
 // The .fmt existing is not proof of a good build: -interaction=nonstopmode
 // carries on past errors and still dumps a format made from a half-loaded
 // latex.ltx, which then fails at compile time on a user's machine. Gate on the
-// engine's exit status and on the log the engine actually wrote.
+// engine's exit status and on the log the engine actually wrote, which also says
+// what release of LaTeX went into it.
 const log = readLog(Module, '/work/lualatex.log');
 const problems = [];
 if (exitCode !== 0) problems.push(`engine exited with ${exitCode}`);
-problems.push(...fatalMarkers(log));
+problems.push(...formatProblems(log, readFileSync(join(TEXMF, LATEX))));
 if (!Module.FS.analyzePath('/work/lualatex.fmt').exists) problems.push('no fmt produced');
 
 if (problems.length > 0) {
@@ -96,15 +99,4 @@ console.error(`[build-lualatex-fmt] wrote ${outPath} (${fmt.length} bytes)`);
 function readLog(mod, path) {
   if (!mod.FS.analyzePath(path).exists) return '';
   return new TextDecoder().decode(mod.FS.readFile(path));
-}
-
-/** TeX's own fatal vocabulary — an error line, a stop, an abort. */
-function fatalMarkers(text) {
-  if (!text) return [];
-  const found = [];
-  const error = text.match(/^! .*$/m);
-  if (error) found.push(`TeX error in the log: ${error[0].trim()}`);
-  if (text.includes('Emergency stop')) found.push('Emergency stop in the log');
-  if (text.includes('Fatal error occurred')) found.push('fatal error in the log');
-  return found;
 }

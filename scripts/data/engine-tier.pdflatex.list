@@ -6,7 +6,6 @@ tex/**
 !tex/lualatex/**
 !tex/xetex/**
 !tex/xelatex/**
-!tex/latex-dev/**
 !tex/optex/**
 # The format has the patterns.
 !tex/generic/hyphen/**

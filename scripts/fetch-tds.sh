@@ -95,6 +95,8 @@ echo "[+] trimming assets unusable in the WASM/PDF-only build..."
 #   fonts/source     METAFONT .mf sources, no mktexpk in WASM
 #   fonts/afm        legacy dvips Adobe Font Metric
 #   tex/context      ConTeXt format, not LaTeX
+#   tex/latex-dev    the next LaTeX, whose files have the names of those of LaTeX.
+#                    TeX would find them first, for the formats and for documents
 #   bibtex/bib       sample biblio data shipped inside packages
 #   scripts/*        Perl/Java tools requiring fork
 #   tex4ht/source/texdoc/texdoctk/metapost/metafont/mft/xdvi  tools we do not ship
@@ -116,6 +118,7 @@ rm -rf /workspace/engine-artifacts/texmf/doc \
        /workspace/engine-artifacts/texmf/tex/latex/powerdot-tuliplab \
        /workspace/engine-artifacts/texmf/tex/latex/ghsystem \
        /workspace/engine-artifacts/texmf/tex/context \
+       /workspace/engine-artifacts/texmf/tex/latex-dev \
        /workspace/engine-artifacts/texmf/bibtex/bib \
        /workspace/engine-artifacts/texmf/scripts/texdoc \
        /workspace/engine-artifacts/texmf/scripts/l3build \

@@ -4,7 +4,8 @@
  * other languages, with other fonts, and in the classes of publishers.
  *
  * TeX reports a font without metrics as an error, and one without outlines only
- * by stopping at the very end, so each document has to give a PDF and exit with 0.
+ * by stopping at the very end, so each document has to give a PDF and exit with 0. The
+ * format has to be of the same LaTeX as the packages next to it.
  *
  *   node scripts/smoke-packages.mjs                 the whole tree
  *   node scripts/smoke-packages.mjs core languages  only what these bundles hold
@@ -13,6 +14,7 @@
  */
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { LATEX, releaseProblems } from './tds/formats.mjs';
 import { ARTIFACTS, treeFiles } from './tds/tree.mjs';
 
 const ENGINE = join(ARTIFACTS, 'pdflatex/emscripten/pdflatex.js');
@@ -103,6 +105,7 @@ for (const [path, body] of treeFiles(process.argv.slice(2))) {
   }
 }
 const folders = [...folderSet].sort();
+const latex = Buffer.from(files.get(LATEX));
 const { default: create } = await import(pathToFileURL(ENGINE).href);
 
 let failed = 0;
@@ -149,6 +152,7 @@ for (const [name, [tex, needs, expected]] of Object.entries(DOCUMENTS)) {
   }
   const log = FS.readFile('/project/main.log', { encoding: 'utf8' });
   const problems = log.match(/^! .*|^LaTeX Font Warning: Font shape .* undefined/gm) ?? [];
+  problems.push(...releaseProblems(log, latex));
   if (!FS.analyzePath('/project/main.pdf').exists) problems.push('no PDF');
   if (code !== 0) problems.push(`exit code ${code}`);
   if (expected && !expected.test(log)) problems.push(`the log does not have ${expected}`);
