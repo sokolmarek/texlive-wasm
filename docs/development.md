@@ -40,7 +40,12 @@ bash scripts/fetch-tds.sh       # Docker again
 npm run tds:add
 node scripts/build-fmt.mjs && node scripts/build-xelatex-fmt.mjs && node scripts/build-lualatex-fmt.mjs
 node scripts/smoke-all.mjs
-npm run tds:pack
+npm run tds:pack -- --no-brotli # texmf.tar.gz, and then the smaller bundles
+for engine in pdflatex xelatex lualatex; do
+  npm run tds:pack -- --tier core --engine "$engine" --no-brotli
+done
+npm run tds:pack -- --tier full --engine pdflatex --no-brotli
+npm run tds:pack -- --tier languages --engine pdflatex --no-brotli
 
 # 3. Pack release tarballs from engine-artifacts/.
 npm run release:pack            # makes release/*.tar.gz and checksums.json
