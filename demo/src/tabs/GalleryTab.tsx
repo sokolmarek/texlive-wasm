@@ -8,7 +8,7 @@ export function GalleryTab() {
   return (
     <div style={{ padding: '16px', overflow: 'auto' }}>
       <p style={{ 'font-size': '14px', color: '#555', margin: '0 0 16px 0' }}>
-        Every sample below is compiled by the engines running in your browser — pick one and it
+        Every sample below is compiled by the engines running in your browser. Pick one and it
         opens in the editor.
       </p>
       <div

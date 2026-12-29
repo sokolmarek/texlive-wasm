@@ -3,7 +3,7 @@
  * banner, tab bodies, and a status footer fed by engine-manager signals.
  *
  * All TeX work goes through the actual `texlive-wasm` npm API (see
- * engine-manager.ts) — this app is the library's reference consumer.
+ * engine-manager.ts); this app is the library's reference consumer.
  */
 
 import { For, Match, Show, Switch, createSignal, onCleanup } from 'solid-js';
@@ -101,8 +101,8 @@ export function App() {
               intro={
                 <>
                   Live LaTeX editor driven by <code>latexmk()</code> from the{' '}
-                  <code>texlive-wasm</code> npm package — bibliography, index and rerun handling
-                  are automatic. Try a project from the <a href="#gallery">gallery</a>.
+                  <code>@typeward/texlive-wasm</code> npm package: bibliography, index and rerun
+                  handling are automatic. Try a project from the <a href="#gallery">gallery</a>.
                 </>
               }
             />
@@ -116,7 +116,7 @@ export function App() {
                   WASM XeTeX can't spawn processes, so its usual "call xdvipdfmx for me" driver
                   mode is impossible. Instead, <code>latexmk</code> runs XeTeX with{' '}
                   <code>--no-pdf</code>, then hands the <code>.xdv</code> to a{' '}
-                  <strong>separate xdvipdfmx worker</strong> — watch the pipeline list below the
+                  <strong>separate xdvipdfmx worker</strong>; watch the pipeline list below the
                   editor.
                 </>
               }
@@ -128,7 +128,7 @@ export function App() {
               showSteps={true}
               intro={
                 <>
-                  LuaHBTeX 1.24.0: the largest engine (4.8 MB) with a full Lua interpreter inside —{' '}
+                  LuaHBTeX 1.24.0: the largest engine (4.8 MB) with a full Lua interpreter inside.{' '}
                   <code>\directlua</code> computes values at typesetting time.
                 </>
               }
@@ -143,7 +143,7 @@ export function App() {
                   <code>latexmk</code> detects <code>\bibliography{'{'}refs{'}'}</code>, runs{' '}
                   <strong>BibTeXu</strong> (Unicode BibTeX) in its own worker against the{' '}
                   <code>.aux</code>, and reruns pdfTeX until the citation resolves. First use also
-                  fetches ~21 MB of ICU locale data.
+                  fetches 22 MB of ICU locale data.
                 </>
               }
             />
@@ -155,7 +155,7 @@ export function App() {
               intro={
                 <>
                   <code>\index{'{'}…{'}'}</code> entries land in an <code>.idx</code>;{' '}
-                  <strong>makeindex</strong> (the smallest engine — 192 KB) sorts and merges them,
+                  <strong>makeindex</strong> (the smallest engine, 193 KB) sorts and merges them,
                   and a rerun typesets the final index page.
                 </>
               }
@@ -169,7 +169,7 @@ export function App() {
                 <>
                   A table of contents and forward references can't be right on the first pass.{' '}
                   <code>latexmk</code> reruns the engine until the <code>.aux</code> stabilizes and
-                  no "Rerun" warnings remain — the pass count shows in the status line.
+                  no "Rerun" warnings remain. The pass count shows in the status line.
                 </>
               }
             />

@@ -72,11 +72,11 @@ export function CompilePanel(props: CompilePanelProps) {
         if (old) URL.revokeObjectURL(old);
         setPdfUrl(URL.createObjectURL(blob));
         setStatus(
-          `done in ${ms.toFixed(0)} ms — ${result.passes} pass${result.passes === 1 ? '' : 'es'}, ` +
+          `done in ${ms.toFixed(0)} ms, ${result.passes} pass${result.passes === 1 ? '' : 'es'}, ` +
             `${(result.pdf.length / 1024).toFixed(1)} KB PDF`,
         );
       } else {
-        setStatus(`failed (exit ${result.exitCode}, ${ms.toFixed(0)} ms) — see log`);
+        setStatus(`failed (exit ${result.exitCode}, ${ms.toFixed(0)} ms), see log`);
       }
       props.onResult?.(result);
     } catch (err) {

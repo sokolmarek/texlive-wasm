@@ -45,7 +45,7 @@ Hello from \\TeX{}Live 2026 on WebAssembly!
 export const EXTRAS: Sample = {
   id: 'extras',
   title: 'TikZ + siunitx + algorithm2e',
-  blurb: 'Vector graphics, SI units and pseudocode — the packages people actually use.',
+  blurb: 'Vector graphics, SI units and pseudocode.',
   engine: 'pdflatex',
   mainTex: 'main.tex',
   files: [
@@ -121,7 +121,7 @@ export const BIBLATEX: Sample = {
   id: 'biblatex',
   title: 'biblatex (backend=bibtex)',
   blurb:
-    'Modern biblatex citations with the bibtex backend — latexmk detects backend=bibtex and drives BibTeXu with --wolfgang. UTF-8 authors included.',
+    'biblatex citations with the bibtex backend: latexmk detects backend=bibtex and runs BibTeXu. UTF-8 authors included.',
   engine: 'pdflatex',
   mainTex: 'main.tex',
   files: [
@@ -158,9 +158,9 @@ Citing \\cite{knuth1968} and \\cite{oelsen2020} the biblatex way.
 
 export const BIBER: Sample = {
   id: 'biber',
-  title: 'biblatex + biber (the real thing)',
+  title: 'biblatex + biber',
   blurb:
-    'Default-backend biblatex: latexmk runs biber.wasm — Perl 5.42 + biber 2.19 compiled to WebAssembly — with true Unicode collation. A first on the web.',
+    'biblatex with its default backend: latexmk runs biber.wasm (Perl 5.42 + biber 2.19 compiled to WebAssembly), which sorts by the Unicode rules.',
   engine: 'pdflatex',
   mainTex: 'main.tex',
   files: [
@@ -170,7 +170,7 @@ export const BIBER: Sample = {
 \\usepackage[style=authoryear]{biblatex}
 \\addbibresource{refs.bib}
 \\begin{document}
-Citing \\cite{knuth1968} and \\cite{oelsen2020} through real biber —
+Citing \\cite{knuth1968} and \\cite{oelsen2020} through biber;
 note the correct Unicode sort order in the bibliography.
 
 \\printbibliography
@@ -200,7 +200,7 @@ export const CSL: Sample = {
   id: 'csl',
   title: 'CSL styles (citeproc-lua)',
   blurb:
-    'Citation Style Language: the citeproc processor is pure Lua and runs entirely inside lualatex.wasm — APA here, thousands of styles available.',
+    'Citation Style Language: the citeproc processor is pure Lua and runs entirely inside lualatex.wasm. This one is APA; there are thousands of styles.',
   engine: 'lualatex',
   mainTex: 'main.tex',
   files: [
@@ -267,7 +267,7 @@ export const RERUN: Sample = {
   id: 'rerun',
   title: 'Multi-pass (TOC + cross-references)',
   blurb:
-    'A table of contents and a forward reference force multiple passes — watch the pass counter.',
+    'A table of contents and a forward reference force multiple passes; watch the pass counter.',
   engine: 'pdflatex',
   mainTex: 'main.tex',
   files: [
@@ -281,7 +281,7 @@ export const RERUN: Sample = {
 As we will see in Section~\\ref{sec:last}, everything connects.
 
 \\section{Last things}\\label{sec:last}
-This refers back to Section~\\ref{sec:first} — resolved on the second pass.
+This refers back to Section~\\ref{sec:first}, resolved on the second pass.
 \\end{document}
 `,
     },
@@ -304,7 +304,7 @@ export const XELATEX: Sample = {
 The quick brown fox jumps over the lazy dog.
 
 Typeset by XeTeX (ICU 78.2) and converted to PDF by a separate
-xdvipdfmx engine instance — two WASM workers cooperating.
+xdvipdfmx engine instance, in a worker of its own.
 \\end{document}
 `,
     },
@@ -314,7 +314,7 @@ xdvipdfmx engine instance — two WASM workers cooperating.
 export const LUALATEX: Sample = {
   id: 'lualatex',
   title: 'LuaLaTeX + \\directlua',
-  blurb: 'LuaHBTeX 1.24.0 — a whole Lua interpreter runs inside the engine.',
+  blurb: 'LuaHBTeX 1.24.0: a whole Lua interpreter runs inside the engine.',
   engine: 'lualatex',
   mainTex: 'main.tex',
   files: [
@@ -353,7 +353,7 @@ This project has two source files.
     {
       path: 'section1.tex',
       content: `\\section{Included file}
-This text lives in section1.tex — SyncTeX records both inputs.
+This text lives in section1.tex; SyncTeX records both inputs.
 `,
     },
   ],
