@@ -662,14 +662,11 @@ class WorkerImpl implements WorkerApi {
         module = await this.createInstance();
         FS = module.FS;
         inputs.clear();
-        for (const file of opts.files ?? []) {
-          const rel = safeRelativePath(file.path);
-          if (!rel) {
-            throw new Error(
-              `texlive-wasm: refusing file input with an escaping path: ${file.path}`,
-            );
-          }
-          const bytes = normalizeBytes(file.content);
+        // Nothing here tells a PDF that the engine wrote from one that was there
+        // before, so the results of an earlier run stay outside.
+        const results = this.resultsOf(opts);
+        for (const [rel, bytes] of projectFiles(opts)) {
+          if (results.has(rel)) continue;
           const absolute = `/project/${rel}`;
           mkdirP(FS, dirname(absolute));
           FS.writeFile(absolute, bytes);
@@ -679,13 +676,7 @@ class WorkerImpl implements WorkerApi {
         rethrowIfOom(err);
         throw err;
       }
-      // The engine reads and writes relative to the cwd, so an unconfined one
-      // is a write primitive anywhere in the tree.
-      const cwd = safeResolve('/project', opts.cwd ?? '/project');
-      if (!cwd) {
-        throw new Error(`texlive-wasm: refusing a cwd outside /project: ${opts.cwd}`);
-      }
-      FS.chdir(cwd);
+      FS.chdir(workingDir(opts));
 
       const argv = [...this.standardArgs(opts), ...opts.args];
 
@@ -707,7 +698,8 @@ class WorkerImpl implements WorkerApi {
 
       outputs = new Map<string, Uint8Array>();
       collectProduced(FS, '/project', '', inputs, outputs);
-      log = this.findLog(FS, opts.args);
+      const logPath = this.logPath(opts);
+      log = logPath ? readTextFile(FS, `/project/${logPath}`) : '';
 
       // Harvest engine-written caches (luaotfload font db, etc.) for the
       // next instance — even failed compiles usually completed the cache
@@ -765,16 +757,8 @@ class WorkerImpl implements WorkerApi {
   }
 
   private async runInSession(session: Session, opts: RunOptions, onPreview?: PreviewCallback) {
-    const files = new Map<string, Uint8Array>();
-    for (const file of opts.files ?? []) {
-      const rel = safeRelativePath(file.path);
-      if (!rel) {
-        throw new Error(`texlive-wasm: refusing file input with an escaping path: ${file.path}`);
-      }
-      files.set(rel, normalizeBytes(file.content));
-    }
-    const cwd = safeResolve('/project', opts.cwd ?? '/project');
-    if (!cwd) throw new Error(`texlive-wasm: refusing a cwd outside /project: ${opts.cwd}`);
+    const files = projectFiles(opts);
+    const cwd = workingDir(opts);
     this.output = session;
     this.told = 0;
     try {
@@ -793,7 +777,7 @@ class WorkerImpl implements WorkerApi {
             }
           : {}),
       });
-      const logFile = result.outputs.get(`${this.jobStem(opts.args)}.log`);
+      const logFile = result.outputs.get(this.logPath(opts) ?? '');
       return { ...result, log: logFile ? new TextDecoder().decode(logFile) : '' };
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
@@ -917,22 +901,37 @@ class WorkerImpl implements WorkerApi {
   }
 
   /**
-   * Locate the diagnostic file this engine writes. TeX engines write
+   * Where in the project this engine writes its diagnostics. TeX engines write
    * `<jobname>.log`; the helpers each have their own (bibtexu/biber `.blg`,
    * makeindex `.ilg`) and none of them accepts a `-jobname`, so their names
    * derive from the file they were pointed at. Without this, the on-miss
-   * lazy fetch below is a no-op for every helper — it never even finds a log
+   * lazy fetch is a no-op for every helper: it never even finds a log
    * to read. xdvipdfmx writes no log at all; its diagnostics are on stderr.
    */
-  private findLog(FS: EmscriptenFS, args: string[]): string {
-    if (!this.engineId) return '';
-    const ext = LOG_EXT[this.engineId];
-    if (!ext) return ''; // xdvipdfmx: diagnostics go to stderr, not a file
-    const stem = this.jobStem(args);
-    if (!stem) return '';
-    // The tool writes its log into the cwd under the job stem, regardless of
-    // where the input file lived.
-    return readTextFile(FS, `/project/${stem}${ext}`);
+  private logPath(opts: RunOptions): string | null {
+    const ext = this.engineId && LOG_EXT[this.engineId];
+    const stem = this.jobStem(opts.args);
+    // Into the cwd under the job stem, regardless of where the input file lived.
+    return ext && stem ? inWorkingDir(opts, stem + ext) : null;
+  }
+
+  /** The files that somebody runs this engine for. */
+  private resultsOf(opts: RunOptions): Set<string> {
+    const results = new Set<string>();
+    const log = this.logPath(opts);
+    if (log) results.add(log);
+    const stem = this.jobStem(opts.args);
+    if (stem && this.engineId && TEX_ENGINES.has(this.engineId)) {
+      for (const ext of ['.pdf', '.dvi', '.xdv', '.synctex', '.synctex.gz']) {
+        results.add(inWorkingDir(opts, stem + ext));
+      }
+    }
+    if (this.engineId === 'xdvipdfmx') {
+      const o = opts.args.indexOf('-o');
+      const pdf = o >= 0 ? opts.args[o + 1] : stem && `${stem}.pdf`;
+      if (pdf) results.add(inWorkingDir(opts, pdf));
+    }
+    return results;
   }
 
   /** Job stem: honors -jobname, else the basename of the tool's input file. */
@@ -1053,6 +1052,33 @@ function mkdirCached(FS: EmscriptenFS, path: string, seen: Set<string>): void {
   seen.add(path);
 }
 
+/** The caller's files by path in the project. Throws if one is outside of it. */
+function projectFiles(opts: RunOptions): Map<string, Uint8Array> {
+  const files = new Map<string, Uint8Array>();
+  for (const file of opts.files ?? []) {
+    const rel = safeRelativePath(file.path);
+    if (!rel) {
+      throw new Error(`texlive-wasm: refusing file input with an escaping path: ${file.path}`);
+    }
+    files.set(rel, normalizeBytes(file.content));
+  }
+  return files;
+}
+
+/**
+ * The engine reads and writes relative to the cwd, so an unconfined one is a write
+ * primitive anywhere in the tree.
+ */
+function workingDir(opts: RunOptions): string {
+  const cwd = safeResolve('/project', opts.cwd ?? '/project');
+  if (!cwd) throw new Error(`texlive-wasm: refusing a cwd outside /project: ${opts.cwd}`);
+  return cwd;
+}
+
+/** The path in the project of a file that the engine calls `name`. */
+const inWorkingDir = (opts: RunOptions, name: string): string =>
+  `${workingDir(opts)}/${name}`.slice('/project/'.length);
+
 function normalizeBytes(content: string | Uint8Array): Uint8Array {
   return typeof content === 'string' ? new TextEncoder().encode(content) : content;
 }
@@ -1123,7 +1149,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  *
  * The helper tools each complain in their own dialect — bibtexu wants a
  * .bst, makeindex an .ist, xdvipdfmx a CMap or a font map — and they write
- * those complaints into their own log (.blg/.ilg, see WorkerImpl.findLog),
+ * those complaints into their own log (.blg/.ilg, see WorkerImpl.logPath),
  * so their patterns live here too.
  */
 function parseMissingFiles(log: string): string[] {

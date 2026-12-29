@@ -172,16 +172,27 @@ describe('a session', () => {
     expect((await pdf(session, files('some'))).pdf).toMatch(/^some\[/);
   });
 
-  it('hands back only files that are not as they came', async () => {
-    const { session } = start();
-    const first = await session.run({ args: ['main.tex'], files: files('text') });
-    expect([...first.outputs.keys()]).toEqual(['main.pdf']);
-    const again = await session.run({
-      args: ['main.tex'],
-      files: new Map([...files('text'), ...first.outputs]),
-    });
-    expect([...again.outputs.keys()]).toEqual([]);
-  });
+  it.each([
+    ['a document', 'some text', 0],
+    ['one with an error', 'some text!', 1],
+  ])(
+    'hands back the results of %s in any case, and an .aux file only if it is new',
+    async (...c) => {
+      const [, text, exit] = c;
+      const engine = createRestoreEngine(undefined, 1, ['main.aux', 'main.log', 'main.synctex.gz']);
+      const session = new Session(engine, { gapMs: 0 });
+      session.mount([]);
+      // An app that keeps the whole folder, with the results in it.
+      let folder: ReadonlyMap<string, Uint8Array> = files(text, { 'plot.pdf': 'a figure' });
+      const results = ['main.log', 'main.pdf', 'main.synctex.gz'];
+      for (const expected of [['main.aux', ...results], results, results]) {
+        const { outputs, exitCode } = await session.run({ args: ['main.tex'], files: folder });
+        expect(exitCode).toBe(exit);
+        expect([...outputs.keys()].sort()).toEqual(expected);
+        folder = new Map([...folder, ...outputs]);
+      }
+    },
+  );
 
   it('stays within the memory it may use', async () => {
     const limit = 40 * 4096;

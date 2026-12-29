@@ -169,9 +169,11 @@ export interface RunResult {
   stderr: string;
   /**
    * Files the engine PRODUCED under /project, keyed by path. Inputs the
-   * caller supplied are not echoed back unless the engine rewrote them with
-   * different bytes — on a multi-pass compile the project's images and fonts
-   * would otherwise cross the worker boundary once per pass.
+   * caller supplied are not echoed back: on a multi-pass compile the project's
+   * images and fonts would otherwise cross the worker boundary once per pass. The
+   * same goes for an .aux file and the like that came out as it went in, so a
+   * caller sees when nothing changes any more. The PDF, the log and the SyncTeX
+   * file are always here if the run made them, also when `files` had the same.
    */
   outputs: Map<string, Uint8Array>;
   /** Convenience: concatenated TeX `.log` if present. */

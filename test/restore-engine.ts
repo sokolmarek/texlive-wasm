@@ -2,7 +2,8 @@
  * An engine with restore points in a few lines: it copies the letters of
  * main.tex to main.pdf, one command per letter, and keeps everything it knows in
  * its memory, as the real one does. `\` includes other.tex, `!` ends with exit code 1,
- * `*` prints without end. A page has ten letters.
+ * `*` prints without end. A page has ten letters. The files in `more` are written when
+ * it ends, like the log of the real one.
  */
 import type { SessionModule } from '../src/core/session';
 
@@ -41,6 +42,7 @@ interface Handler {
 export function createRestoreEngine(
   print: (line: string) => void = () => {},
   block = 1,
+  more: string[] = [],
 ): RestoreEngine {
   const HEAPU8 = new Uint8Array(PAGES * PAGE);
   const words = new Int32Array(HEAPU8.buffer);
@@ -66,15 +68,22 @@ export function createRestoreEngine(
     const found = at < words[range + 1]!;
     return found ? String.fromCharCode(HEAPU8[BLOCKS[which]! + at - words[range]!]!) : '';
   };
-  const put = (text: string) => {
-    let file = node('main.pdf');
+  const write = (name: string, text: string, at: number) => {
+    let file = node(name);
     if (file === undefined) {
-      nodes.set(`${cwd}/main.pdf`, (file = nextNode++));
+      nodes.set(`${cwd}/${name}`, (file = nextNode++));
       files().allocFile(file);
     }
+    if (at === 0) files().setSize(file, 0);
     HEAPU8.set(new TextEncoder().encode(text), BUFFER);
-    files().write(file, BUFFER, text.length, words[STATE / 4 + 1]!);
+    files().write(file, BUFFER, text.length, at);
+  };
+  const put = (text: string) => {
+    write('main.pdf', text, words[STATE / 4 + 1]!);
     words[STATE / 4 + 1]! += text.length;
+  };
+  const end = () => {
+    for (const name of more) write(name, `${name} after ${words[STATE / 4]} letters`, 0);
   };
 
   const go = (): number => {
@@ -89,13 +98,17 @@ export function createRestoreEngine(
       const c = included || letter('main.tex', position);
       if (!included) words[STATE / 4] = position + 1;
       if (c === '') break;
-      if (c === '!') throw new Exit(1);
+      if (c === '!') {
+        end();
+        throw new Exit(1);
+      }
       if (c === '*') for (;;) put('*');
       if (c === '\\' && !included) words[STATE / 4 + 3] = 1;
       else put(c);
       words[STATE / 4 + 2] = (words[STATE / 4 + 2]! * 31 + c.charCodeAt(0)) | 0;
     }
     put(`[${words[STATE / 4 + 2]}]`);
+    end();
     print(`done ${words[STATE / 4]}`);
     return 0;
   };

@@ -93,7 +93,8 @@ export interface SessionResult {
   exitCode: number;
   stdout: string;
   stderr: string;
-  /** What the run wrote, by relative path, without files that are as they were. */
+  /** What the run wrote, by relative path. A file that TeX reads again, such as an .aux
+   *  file, is left out when it came out as it went in. */
   outputs: Map<string, Uint8Array>;
   /** The share of the work, 0 to 1, that did not have to be done again. */
   reused: number;
@@ -110,6 +111,8 @@ const PAUSE = Symbol('pause');
 const LOOK = Symbol('look');
 /** Commands of TeX between two looks at the clock, a fraction of a millisecond. */
 const POLL = 200;
+/** What somebody runs TeX for. It is returned in any case, see collect(). */
+const RESULT = /\.(?:pdf|dvi|xdv|log|synctex(?:\.gz)?)$/;
 /** How close before an edit a point is wanted, in bytes: about a paragraph. */
 const CLOSE = 3000;
 /** So many places are remembered. Somebody who writes goes back and forth. */
@@ -515,10 +518,13 @@ export class Session {
       if ((mode & 0xf000) === 0x4000) this.collect(path, out);
       else {
         const bytes = this.files.output(ino);
+        if (!bytes) continue;
         const input = this.inputs.get(path);
-        // A file that came out as it went in is no news, and tells a caller that
-        // runs until nothing changes to stop.
-        if (bytes && !(input && firstDifference(input, bytes) < 0)) out.set(path, bytes.slice());
+        // An .aux file that came out as it went in is no news, and tells a caller that
+        // runs until nothing changes to stop. But a caller that hands in the PDF of the
+        // last run still has to learn that this run made one.
+        const news = RESULT.test(path) || !input || firstDifference(input, bytes) >= 0;
+        if (news) out.set(path, bytes.slice());
       }
     }
   }

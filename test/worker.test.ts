@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WorkerImpl, type BackendHost, type BackendMeta } from '../src/core/worker';
+import { createRestoreEngine } from './restore-engine';
 import { createFakeModule, type FakeFs, type FakeModuleOptions } from './worker-fs';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -195,6 +196,60 @@ describe('worker: run', () => {
 
     expect([...result.outputs.keys()].sort()).toEqual(['main.log', 'main.pdf']);
     expect(dec(result.outputs.get('main.pdf'))).toBe('%PDF-1.5 FAKE');
+  });
+
+  it.each([
+    ['pdflatex', ['main.tex']],
+    ['xdvipdfmx', ['-o', 'main.pdf', 'main.xdv']],
+  ] as const)('returns the PDF of %s also when the caller has the same', async (id, args) => {
+    installEngine({ callMain: (_args, fs) => (fs.writeFile('/project/main.pdf', 'PDF'), 0) });
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: id, config: { enginePath }, backendMeta: meta }, host);
+    const files = [
+      { path: 'main.xdv', content: 'pages' },
+      { path: 'main.pdf', content: 'PDF' },
+    ];
+    const { outputs } = await worker.run({ args: [...args], files });
+    expect([...outputs.keys()]).toEqual(['main.pdf']);
+  });
+
+  it('does not take an old PDF for a new one when the engine made none', async () => {
+    installEngine({ callMain: (_args, fs) => (fs.writeFile('/project/main.log', '! error'), 1) });
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'lualatex', config: { enginePath }, backendMeta: meta }, host);
+    const { outputs, log } = await worker.run({
+      args: ['-fmt=mine', 'main.tex'],
+      files: [
+        { path: 'main.pdf', content: 'old' },
+        { path: 'main.log', content: 'old' },
+      ],
+    });
+    expect([...outputs.keys()]).toEqual(['main.log']);
+    expect(log).toBe('! error');
+  });
+
+  it.each([
+    ['with restore points', () => createRestoreEngine(undefined, 1, ['main.log'])],
+    [
+      'without',
+      () =>
+        createFakeModule({
+          callMain: (_args, fs) => (fs.writeFile('/project/sub/main.log', 'main.log after'), 0),
+        }),
+    ],
+  ])('finds the log in the folder where the engine works, %s', async (_name, make) => {
+    globalThis.__texliveFakeFactory = async () => make();
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+    const files = [{ path: 'sub/main.tex', content: 'doc' }];
+    for (let i = 0; i < 3; i++) {
+      const { log, outputs } = await worker.run({ args: ['main.tex'], cwd: '/project/sub', files });
+      expect(log).toContain('main.log after');
+      for (const [path, content] of outputs) files.push({ path, content: dec(content)! });
+    }
   });
 
   it('returns an input the engine rewrote', async () => {
