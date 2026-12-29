@@ -43,6 +43,7 @@ const STAND_INS = {
   rm: ROMAN,
   sl: SLANTED,
   ti: ITALIC,
+  ci: ITALIC,
   cc: single('csc'),
   bx: BOLD,
   rb: single('b'),
@@ -63,9 +64,21 @@ const STAND_INS = {
   vt: single('vtt'),
   vi: single('vtto'),
 };
+/** The fonts of the class slides. */
+const SLIDES = {
+  eclq8: 'ec-lmssq8',
+  ecli8: 'ec-lmssqo8',
+  eclb8: 'ec-lmssqbx8',
+  eclo8: 'ec-lmssqbo8',
+  ecltt8: 'ec-lmtt8',
+};
 const SIZES = [500, 600, 700, 800, 900, 1000, 1095, 1200, 1440, 1728, 2074, 2488, 2986, 3583];
 
-/** Every EC and TC font name with the Latin Modern font that stands in for it. */
+/** The name of an EC or TC font, from its style and its size in hundredths of a point. */
+const fontName = (style, size) => `${style}${String(size).padStart(4, '0')}`;
+
+/** Every EC and TC font name with the Latin Modern font that stands in for it, and its
+ *  own size in points. */
 export function standInFonts() {
   const fonts = [];
   for (const [prefix, encoding] of [
@@ -76,29 +89,44 @@ export function standInFonts() {
       const drawn = Object.keys(designs).map(Number);
       for (const size of SIZES) {
         const design = designs[drawn.filter((d) => d <= size).pop() ?? drawn[0]];
-        fonts.push([
-          `${prefix}${style}${String(size).padStart(4, '0')}`,
-          `${encoding}${name}${design}`,
-        ]);
+        fonts.push([fontName(prefix + style, size), `${encoding}${name}${design}`, size / 100]);
       }
     }
   }
-  return [...fonts, ['ecssdc10', 'ec-lmssdc10']];
+  return [
+    ...fonts,
+    ...SIZES.map((size) => [fontName('ecdh', size), 'ec-lmdunh10', size / 100]),
+    ...Object.entries(SLIDES).map(([name, source]) => [name, source, 8]),
+    ['ecssdc10', 'ec-lmssdc10', 10],
+  ];
+}
+
+/** A metric (TFM) whose font has `points` as its size where a document asks for none. */
+function atSize(metric, points) {
+  const changed = Buffer.from(metric);
+  changed.writeInt32BE(Math.round(points * 2 ** 20), 28);
+  return changed;
 }
 
 /**
- * The font map lines for the EC and TC fonts, and the metrics of those that
- * `tree` does not have. A font keeps its own metrics where it has some.
+ * The font map lines for the EC and TC fonts, and their metrics. These are always those
+ * of Latin Modern: the ones that TeX Live has for the EC fonts belong to other outlines,
+ * with other widths and fewer kerns.
+ *
+ * `placeOf` tells where the tree has a metric of that name. The new one takes this place:
+ * TeX reads the first metric that it finds, and an app can load the core bundle next to an
+ * older tree, whose metrics then have to be replaced as well.
  */
-export function standIns(tree, hasMetrics = () => false) {
+export function standIns(tree, placeOf = () => undefined) {
   const lines = fontLines(tree.get(FONT_MAP));
   const files = new Map();
   const mapLines = [];
-  for (const [name, source] of standInFonts()) {
+  for (const [name, source, points] of standInFonts()) {
     const metrics = tree.get(`fonts/tfm/public/lm/${source}.tfm`);
     const line = lines.get(source);
     if (!metrics || !line) throw new Error(`The tree has no ${source} for ${name}`);
-    if (!hasMetrics(name)) files.set(`fonts/tfm/texlive-wasm/${name}.tfm`, metrics);
+    const place = placeOf(name) ?? `fonts/tfm/texlive-wasm/${name}.tfm`;
+    files.set(place, atSize(metrics, points));
     mapLines.push(name + line.slice(source.length));
   }
   return { files, mapLines };

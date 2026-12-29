@@ -33,13 +33,8 @@ const readPins = archivesModule.readPins as () => {
 const openArchive = archivesModule.openArchive as (bytes: Buffer) => Files;
 const tarFiles = archivesModule.tarFiles as (tar: Buffer) => Iterable<[string, Buffer]>;
 const verified = archivesModule.verified as (name: string, bytes: Buffer, pin: object) => Buffer;
-const { FONT_MAP } = fontsModule as { FONT_MAP: string };
 const mergeFontMap = fontsModule.mergeFontMap as (map: Buffer, more: string[]) => Buffer;
-const standInFonts = fontsModule.standInFonts as () => [string, string][];
-const standIns = fontsModule.standIns as (
-  tree: { get(path: string): Buffer | undefined },
-  hasMetrics?: (font: string) => boolean,
-) => { files: Files; mapLines: string[] };
+const standInFonts = fontsModule.standInFonts as () => [string, string, number][];
 const { WITHOUT_PATTERNS } = languagesModule as { WITHOUT_PATTERNS: string[] };
 const languageDat = languagesModule.languageDat as (archives: Archives) => string;
 const languageDatLua = languagesModule.languageDatLua as (archives: Archives) => string;
@@ -393,27 +388,17 @@ describe('the font map', () => {
   });
 
   it('stands in for a missing size with the nearest smaller design', () => {
-    const fonts = new Map(standInFonts());
+    const fonts = new Map(standInFonts().map(([font, source]) => [font, source]));
     expect(fonts.get('ecrm1095')).toBe('ec-lmr10');
     expect(fonts.get('ecrm1440')).toBe('ec-lmr12');
     expect(fonts.get('ecrm3583')).toBe('ec-lmr17');
     expect(fonts.get('ecti0500')).toBe('ec-lmri7');
     expect(fonts.get('tcrm1000')).toBe('ts1-lmr10');
     expect(fonts.get('ectt0800')).toBe('ec-lmtt8');
-  });
-
-  it('gives the T1 fonts the outlines of Latin Modern, and metrics where they have none', () => {
-    const sources = new Set(standInFonts().map(([, source]) => source));
-    const tree = filesOf({
-      [FONT_MAP]: [...sources].map((s) => `${s} Name <${s}.pfb`).join('\n'),
-      ...Object.fromEntries([...sources].map((s) => [`fonts/tfm/public/lm/${s}.tfm`, s])),
-    });
-    const { files, mapLines } = standIns(tree, (font) => font === 'ecrm1000');
-    expect(mapLines).toContain('ecrm1000 Name <ec-lmr10.pfb');
-    expect(files.has('fonts/tfm/texlive-wasm/ecrm1000.tfm')).toBe(false);
-    expect(files.get('fonts/tfm/texlive-wasm/ecrm1095.tfm')?.toString()).toBe('ec-lmr10');
-    tree.delete('fonts/tfm/public/lm/ec-lmr10.tfm');
-    expect(() => standIns(tree)).toThrow(/has no ec-lmr10/);
+    // Nothing but \fontfamily{cmdh} and the class slides asks for the last two.
+    expect(fonts.get('ecci1200')).toBe('ec-lmri12');
+    expect(fonts.get('ecdh1000')).toBe('ec-lmdunh10');
+    expect(fonts.get('eclq8')).toBe('ec-lmssq8');
   });
 });
 

@@ -78,6 +78,10 @@ function pack(options: string[], name: string, files: Record<string, string> = T
   return contentsOf(join(artifacts, name));
 }
 const WHOLE: [string[], string] = [[], 'texmf.tar.gz'];
+const CORE: [string[], string] = [
+  ['--tier', 'core', '--engine', 'pdflatex'],
+  'texmf-core-pdflatex.tar.gz',
+];
 
 describe('the licences in a bundle', () => {
   /** SHA-256 of the texts as their authors publish them. */
@@ -269,6 +273,22 @@ describe('programs that need a computer', () => {
     expect(output).toMatch(
       /core-pdflatex\.tar\.gz: has programs for a computer: texmf\/tex\/a\.py, texmf\/tex\/a\.jar$/m,
     );
+  });
+});
+
+describe('the core bundle for pdfLaTeX', () => {
+  it('has the metrics of the T1 fonts, where older trees have others', () => {
+    const wanted = ['jknappen/ec/ecrm1000', 'jknappen/ec/tcrm1000', 'texlive-wasm/ectt0500'];
+    // There are neither outlines nor pictures of the invisible fonts for slides.
+    const others = ['jknappen/ec/ieclq8', 'public/bbm/bbm10'];
+    const files = pack(...CORE, {
+      ...TREE,
+      ...Object.fromEntries(
+        [...wanted, ...others].map((font) => [`texmf/fonts/tfm/${font}.tfm`, 'metric']),
+      ),
+    });
+    const metrics = [...files.keys()].filter((path) => path.endsWith('.tfm'));
+    expect(metrics.sort()).toEqual(wanted.map((font) => `texmf/fonts/tfm/${font}.tfm`));
   });
 });
 

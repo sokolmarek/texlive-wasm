@@ -67,13 +67,12 @@ const inTree = {
     }
   },
 };
-const metrics = new Set();
+const metrics = new Map();
 for (const entry of readdirSync(join(TREE, 'fonts/tfm'), { recursive: true })) {
-  const path = String(entry).replaceAll('\\', '/');
-  if (path.endsWith('.tfm') && !path.startsWith('texlive-wasm/'))
-    metrics.add(basename(path, '.tfm'));
+  const path = `fonts/tfm/${String(entry).replaceAll('\\', '/')}`;
+  if (path.endsWith('.tfm')) metrics.set(basename(path, '.tfm'), path);
 }
-const t1 = standIns(inTree, (font) => metrics.has(font));
+const t1 = standIns(inTree, (font) => metrics.get(font));
 
 const added = new Map();
 for (const { files } of [languages, ...rest, t1]) {
@@ -108,9 +107,7 @@ for (const [path, body] of added) {
 }
 // The format of Ubuntu for output in DVI. No engine here can load it.
 rmSync(join(TREE, 'web2c/pdftex/latex.fmt'), { force: true });
-writeFileSync(
-  LANGUAGE_FILES,
-  `${[...languages.files.keys(), ...t1.files.keys()].sort().join('\n')}\n`,
-);
+// The core bundle has the metrics of the T1 fonts.
+writeFileSync(LANGUAGE_FILES, `${[...languages.files.keys()].sort().join('\n')}\n`);
 console.log(`Added ${added.size} files (${(bytes / 1e6).toFixed(1)} MB)`);
 console.log(`ls-R: ${writeLsR(TREE)} files`);

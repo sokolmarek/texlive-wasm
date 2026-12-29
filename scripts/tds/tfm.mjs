@@ -1,5 +1,6 @@
-// Makes the font metrics that TeX reads (TFM) from an AFM file and an encoding.
-// TeX Live has none for the encodings of Cyrillic and Vietnamese in a small font.
+// Makes the font metrics that TeX reads (TFM) from an AFM file and an encoding, and
+// reads the widths of others. TeX Live has none for the encodings of Cyrillic and
+// Vietnamese in a small font.
 
 /** The parts of an AFM file that TeX has a use for. */
 export function readAfm(text) {
@@ -247,4 +248,21 @@ export function makeTfm(afm, encoding, { scheme, mono = false }) {
     ...ligatures.kerns.map(fixed),
     ...parameters.map(fixed),
   ]);
+}
+
+/** The size in points that a font has where a document asks for none. */
+export const tfmSize = (tfm) => tfm.readInt32BE(28) / 2 ** 20;
+
+/** The widths in a TFM file by character, in thousandths of the size of the font. */
+export function tfmWidths(tfm) {
+  const [header, first, last] = [2, 4, 6].map((at) => tfm.readUInt16BE(at));
+  const characters = 24 + header * 4;
+  const table = characters + (last - first + 1) * 4;
+  const widths = new Map();
+  for (let code = first; code <= last; code++) {
+    const index = tfm[characters + (code - first) * 4];
+    // The first entry of the table says that there is no such character.
+    if (index > 0) widths.set(code, (tfm.readInt32BE(table + index * 4) / 2 ** 20) * 1000);
+  }
+  return widths;
 }

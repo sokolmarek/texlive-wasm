@@ -225,9 +225,10 @@ function bundleNotice(files, { release, urls }, version) {
       `The patterns of these languages were left out for their licence, or because there are
       none: ${WITHOUT_PATTERNS.join(', ')}. language.dat and language.dat.lua in
       tex/generic/config/ were made for this selection.`,
-      `fonts/tfm/texlive-wasm/ has metrics of Latin Modern under the names of the EC and TC
-      fonts (ec*.tfm, tc*.tfm), and metrics that were made from the AFM files of CM Unicode
-      (cmun*.tfm).`,
+      `fonts/tfm/jknappen/ec/ and fonts/tfm/texlive-wasm/ have metrics of Latin Modern under
+      the names and with the sizes of the EC and TC fonts (ec*.tfm, tc*.tfm), in place of the
+      ones that these fonts have. The latter folder also has metrics that were made from the
+      AFM files of CM Unicode (cmun*.tfm).`,
       `The font tables tex/latex/cbfonts-fd/lgr*.fd were cut down to one size, and
       tex/latex/texlive-wasm-fonts/ was made for this selection.`,
       `web2c/texmf.cnf has other paths, and fonts/map/pdftex/updmap/pdftex.map has lines for
