@@ -48,7 +48,7 @@ const FILECONTENTS =
 function typeset(files: Texts, wrote: Texts): number {
   const read = (path: string) => wrote.get(path) ?? files.get(path) ?? `(no ${path})`;
   const main = read('main.tex').replace(FILECONTENTS, (_, overwrite, name: string, text) => {
-    const path = name.replace('\\jobname', 'main');
+    const path = name.replace('\\jobname', 'main').replace(/^\w+$/, '$&.tex');
     if (overwrite || !files.has(path)) wrote.set(path, text);
     return '';
   });

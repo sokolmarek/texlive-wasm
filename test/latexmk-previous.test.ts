@@ -37,7 +37,8 @@ async function follow(folders: Folder[], options: Options = {}) {
     expect(result.pdf).toBe(whole.pdf);
     expect(result.success).toBe(whole.success);
     runs.push(result.ran);
-    state = result.state ?? state;
+    // It can be stored.
+    state = structuredClone(result.state) ?? state;
   }
   return runs;
 }
@@ -89,6 +90,82 @@ describe('the bibliography is made again', () => {
     const { state } = await compile({}, undefined, { files: [...files, bib(0xe8)] });
     const second = await compile({}, state, { files: [...files, bib(0xe9)] });
     expect(second.ran).toBe('tex bibtex tex');
+  });
+});
+
+describe('what the last compile left', () => {
+  const list = (kind: string, more = '') => ({ 'main.tex': `${more}\\list{${kind}}\\entry{x}` });
+  const embed = (name: string, content: string, rest: string) => ({
+    'main.tex': `\\begin{filecontents}{${name}}\n${content}\n\\end{filecontents}\n${rest}`,
+  });
+
+  it('saves a pass, also for a list with an ending of its own', async () => {
+    expect(await follow([list('thg'), list('thg', 'more')])).toEqual(['tex tex', 'tex']);
+  });
+
+  it('is not enough for a list that is printed for the first time, or again', async () => {
+    const off = (entry: string) => ({ 'main.tex': `\\entry{${entry}}` });
+    const on = (entry: string) => ({ 'main.tex': `\\list{lof}\\entry{${entry}}` });
+    const runs = await follow([off('x'), on('x'), off('x'), off('y'), on('y')]);
+    expect(runs).toEqual(['tex tex', 'tex tex', 'tex', 'tex tex', 'tex tex']);
+  });
+
+  it.each([
+    ['refs.bib', '\\cite{a}\\bibliography{refs}', 'tex bibtex tex'],
+    ['\\jobname.bib', '\\cite{a}\\bibliography{main}\\input{main.bib}', 'tex bibtex tex'],
+    ['part', '\\input{part.tex}', 'tex'],
+    ['data.csv', '\\input{data.csv}', 'tex'],
+  ])('does not hold %s, which the document writes with filecontents', async (name, rest, runs) => {
+    // Without the option [overwrite], LaTeX leaves a file as it finds it.
+    const all = await follow([
+      embed(name, 'old', rest),
+      embed(name, 'old', `more ${rest}`),
+      embed(name, 'new', rest),
+    ]);
+    expect(all.slice(1)).toEqual(['tex', runs]);
+  });
+
+  it('does not hide a .bib file that moved from the document into the folder', async () => {
+    const rest = '\\cite{a}\\bibliography{refs}';
+    const moved = (bib: string) => ({ 'main.tex': rest, 'refs.bib': bib });
+    const runs = await follow([embed('refs.bib', 'old', rest), moved('new'), moved('newer')]);
+    expect(runs.slice(1)).toEqual(['tex bibtex tex', 'tex bibtex tex']);
+  });
+
+  const cites = book('\\cite{a}');
+  const old = { 'main.bbl': '\\bibitem{a} old and wrong', 'main.thg': 'old and wrong' };
+
+  it('counts more than an old file that lies in the folder', async () => {
+    const main = (more: string) => ({
+      ...cites,
+      ...old,
+      'main.tex': `${more}\\list{thg}\\entry{x}`,
+    });
+    expect(await follow([main(''), main('more')])).toEqual(['tex tex', 'tex']);
+    const runs = await follow([{ ...cites, ...old }, book('more \\cite{a}', old), cites]);
+    expect(runs.slice(1)).toEqual(['tex', 'tex']);
+  });
+
+  it('does not count when somebody changed a generated file since', async () => {
+    const right = { 'main.bbl': '\\bibitem{a} in library' };
+    for (const before of [{}, right, old]) {
+      const now = { 'main.bbl': '\\bibitem{a} another one' };
+      const runs = await follow([
+        { ...cites, ...before },
+        { ...cites, ...now },
+      ]);
+      expect(runs[1]).toBe('tex bibtex tex');
+    }
+  });
+
+  it('does not count for a tool that is not wanted any more', async () => {
+    const compile = setup();
+    const folder = { ...cites, ...old };
+    const { state } = await compile(folder);
+    const byHand = await compile(folder, state, { bibtex: false });
+    expect(byHand.pdf).toContain('old and wrong');
+    const again = await compile(folder, byHand.state);
+    expect(again.pdf).toBe((await compile(folder)).pdf);
   });
 });
 

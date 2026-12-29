@@ -33,6 +33,7 @@ import type {
   Progress,
   RunResult,
 } from '../core/types';
+import { firstDifference } from '../core/file-store';
 import { safeRelativePath } from '../core/paths';
 import type { RunLimits } from '../engines/base';
 import { PdfLatex } from '../engines/pdflatex';
@@ -127,6 +128,12 @@ export interface LatexmkState {
   engine: LatexmkEngine;
   /** Generated files that TeX reads again. */
   files: Map<string, Uint8Array>;
+  /**
+   * What the caller's files held where a generated one took their place, such as an old
+   * .bbl file in the folder of the project. If they hold something else the next time,
+   * somebody changed them since, and the state is not used.
+   */
+  replaced: Map<string, Uint8Array>;
   /** What the bibliography was made from. */
   bibliography: string | null;
 }
@@ -153,8 +160,10 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   // even when mainTex lives in a subdirectory — key everything by basename.
   const base = stripExt(opts.mainTex).split('/').pop()!;
   const auxPath = `${base}.aux`;
+  const bblPath = `${base}.bbl`;
   const bcfPath = `${base}.bcf`;
   const idxPath = `${base}.idx`;
+  const indPath = `${base}.ind`;
   const xdvPath = `${base}.xdv`;
   const pdfPath = `${base}.pdf`;
   const logPath = `${base}.log`;
@@ -190,14 +199,30 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
 
   const texExtraArgs = opts.synctex ? ['-synctex=1'] : [];
 
+  const given = new Map<string, Uint8Array>(
+    opts.files.map((f) => [safeRelativePath(f.path) ?? f.path, contentToBytes(f.content)]),
+  );
+
+  // What a run reads as an earlier one left it. A source that the document writes itself
+  // is none of that: LaTeX would take the old one for a file of the user and leave it.
+  const embedded = embeddedFiles(opts.files, base);
+  const isKept = (path: string) =>
+    [bblPath, idxPath, indPath].includes(path) ||
+    !(results.has(path) || SOURCE.test(path) || embedded.has(path));
+
   const previous =
-    opts.previous?.mainTex === opts.mainTex && opts.previous.engine === opts.engine
+    opts.previous?.mainTex === opts.mainTex &&
+    opts.previous.engine === opts.engine &&
+    isNewest(opts.previous, given)
       ? opts.previous
       : null;
-  let outputs = new Map<string, Uint8Array>(previous?.files);
-  let lastAux = previous ? auxOf(outputs) : null;
-  let lastBib = previous?.bibliography ?? null;
-  let lastIdx = outputs.has(idxPath) ? exactly(outputs.get(idxPath)!) : null;
+  let outputs = new Map([...(previous?.files ?? [])].filter(([path]) => isKept(path)));
+  // What a tool made counts for as long as that tool is wanted.
+  if (!needBibtex && !needBiber) outputs.delete(bblPath);
+  if (!needMakeindex) outputs.delete(indPath);
+  let lastBib = (outputs.has(bblPath) && previous?.bibliography) || null;
+  let lastIdx = outputs.has(indPath) ? exactly(outputs.get(idxPath)!) : null;
+  let lastAux: string | null = null;
   let pass = 0;
   let exitCode = 0;
   /** Of a tool. A later pass of TeX does not make it good. */
@@ -208,9 +233,6 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
     return halt && code !== 0;
   };
 
-  const given = new Map<string, Uint8Array>(
-    opts.files.map((f) => [safeRelativePath(f.path) ?? f.path, contentToBytes(f.content)]),
-  );
   // The folder of the project as it is now: the caller's files overlaid with all
   // generated ones so far (fresh .aux/.bbl/.ind win over any same-named input).
   // An engine does not return an .aux file that came out as the caller gave it, so
@@ -252,6 +274,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   try {
     while (pass < maxPasses) {
       pass++;
+      const before = folder();
       const result = await tex.compile({
         mainTex: opts.mainTex,
         files: materialize(),
@@ -343,11 +366,17 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       const aux = auxOf(folder());
       const log = bytesToString(outputs.get(logPath));
       const rerunRequested = RERUN_PATTERNS.some((re) => re.test(log));
-      const auxStable = lastAux !== null && aux === lastAux;
+      // One pass is enough when it left everything as the last compile did. The .aux
+      // files do not tell that alone: a list that is printed for the first time, or
+      // again, is not in them. Later passes find what the one before wrote.
+      const stable =
+        pass === 1
+          ? previous !== null && !changes(before, result.outputs).some(isKept)
+          : aux === lastAux;
       lastAux = aux;
       // A fresh .bbl/.ind must be folded in by at least one more pass.
       if (helpersRan) continue;
-      if (auxStable && !rerunRequested) break;
+      if (stable && !rerunRequested) break;
     }
 
     exitCode ||= toolError;
@@ -387,12 +416,22 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   const synctex = outputs.get(synctexPath);
   if (synctex) result.synctex = synctex;
   if (result.success) {
-    const files = new Map(outputs);
-    for (const path of [pdfPath, xdvPath, logPath, synctexPath]) files.delete(path);
+    const files = new Map([...outputs].filter(([path]) => isKept(path)));
+    // A tool can have made what the caller has already, and then returned nothing.
+    const now = folder();
+    const made = [lastBib !== null && bblPath, lastIdx !== null && idxPath];
+    if (lastIdx !== null) made.push(indPath);
+    for (const path of made) if (path && now.has(path)) files.set(path, now.get(path)!.slice());
+    const replaced = new Map<string, Uint8Array>();
+    for (const [path, bytes] of files) {
+      const old = given.get(path);
+      if (old && !same(old, bytes)) replaced.set(path, old.slice());
+    }
     result.state = {
       mainTex: opts.mainTex,
       engine: opts.engine,
       files,
+      replaced,
       bibliography: lastBib,
     };
   }
@@ -400,6 +439,40 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
 }
 
 type Files = ReadonlyMap<string, Uint8Array>;
+
+const same = (a: Uint8Array | undefined, b: Uint8Array): boolean =>
+  a !== undefined && firstDifference(a, b) < 0;
+
+const changes = (before: Files, after: Files): string[] =>
+  [...after].filter(([path, bytes]) => !same(before.get(path), bytes)).map(([path]) => path);
+
+/** Whether nobody changed a generated file since the state was made. */
+function isNewest({ files, replaced }: LatexmkState, given: Files): boolean {
+  return [...given].every(
+    ([path, bytes]) =>
+      !files.has(path) || same(files.get(path), bytes) || same(replaced.get(path), bytes),
+  );
+}
+
+/** Read by LaTeX or a tool, and written by somebody, also if that is the document. */
+const SOURCE = /\.(?:bib|bst|sty|cls)$/i;
+const NO_TEXT = /\.(?:pdf|png|jpe?g|eps|otf|ttf|pfb)$/i;
+
+/** The files that a filecontents environment writes. */
+function embeddedFiles(files: FileInput[], jobname: string): Set<string> {
+  const names = new Set<string>();
+  const environment = /\\begin\s*\{filecontents\*?\}\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/g;
+  for (const file of files) {
+    if (NO_TEXT.test(file.path)) continue;
+    for (const [, name] of contentToString(file.content).matchAll(environment)) {
+      const path = name!.trim().replace(/\\jobname\s*/g, jobname);
+      // TeX adds the ending when there is none.
+      const full = /\.[^/]*$/.test(path) ? path : `${path}.tex`;
+      names.add(safeRelativePath(full) ?? full);
+    }
+  }
+  return names;
+}
 
 /** Sorted, because the caller may name its files in another order each time. */
 function textsOf(files: Files, which: RegExp): [path: string, text: string][] {
