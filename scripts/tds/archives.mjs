@@ -24,22 +24,41 @@ export function unxz(bytes) {
   throw new Error('Unpacking the TeX Live archives needs xz. Please install it (xz-utils).');
 }
 
-/** The files of an unpacked tar as `[path, body]`. */
-export function* tarFiles(tar) {
+/** The entries of an unpacked tar, with the blocks from `from` to `to` that they take. */
+function* tarEntries(tar) {
   let longName = '';
+  let from = 0;
   for (let at = 0; at + 512 <= tar.length && tar[at] !== 0; ) {
-    const field = (from, length) =>
-      tar.toString('utf8', at + from, at + from + length).replace(/\0.*$/s, '');
+    const field = (start, length) =>
+      tar.toString('utf8', at + start, at + start + length).replace(/\0.*$/s, '');
     const size = parseInt(field(124, 12), 8) || 0;
     const type = field(156, 1);
     const body = tar.subarray(at + 512, at + 512 + size);
     const prefix = field(257, 5) === 'ustar' ? field(345, 155) : '';
     const name = longName || (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
-    longName = type === 'L' ? body.toString('utf8').replace(/\0.*$/s, '') : '';
-    if (type === '' || type === '0') yield [name, body];
-    else if (type !== '5' && type !== 'L') throw new Error(`${name} is not a file (${type})`);
     at += 512 + Math.ceil(size / 512) * 512;
+    longName = type === 'L' ? body.toString('utf8').replace(/\0.*$/s, '') : '';
+    if (longName) continue;
+    yield { name, type, body, from, to: at };
+    from = at;
   }
+}
+
+/** The files of an unpacked tar as `[path, body]`. */
+export function* tarFiles(tar) {
+  for (const { name, type, body } of tarEntries(tar)) {
+    if (type === '' || type === '0') yield [name, body];
+    else if (type !== '5') throw new Error(`${name} is not a file (${type})`);
+  }
+}
+
+/** The same tar without the entries whose name `unwanted` picks. */
+export function tarWithout(tar, unwanted) {
+  const kept = [];
+  for (const { name, from, to } of tarEntries(tar)) {
+    if (!unwanted(name)) kept.push(tar.subarray(from, to));
+  }
+  return Buffer.concat([...kept, Buffer.alloc(1024)]);
 }
 
 /** The files of a TeX Live archive by their path in a TeX tree. */

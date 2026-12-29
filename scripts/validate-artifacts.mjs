@@ -20,6 +20,9 @@
  * them as `_texlive_mount_lazy` etc. The wasm itself is checked structurally
  * (magic, version, section framing, a non-empty export section) — that is
  * what catches the truncated/placeholder writes this gate exists for.
+ *
+ * The archives with files for the engines (texmf*.tar.gz, biber-vfs.tar.gz) are
+ * opened, because no program for a computer may be in them.
  */
 
 import {
@@ -32,6 +35,10 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+import { tarFiles } from './tds/archives.mjs';
+import { isNative, isProgram } from './tds/programs.mjs';
 
 // makeindex.wasm — the smallest engine we ship — is ~190 KB. A 64 KB floor
 // sits well below every real build while still rejecting empty, truncated or
@@ -103,6 +110,7 @@ for (const f of files) {
   if (f.size > 0 && f.rel.endsWith('.gz')) {
     const head = readHead(f.abs, 2);
     if (head[0] !== 0x1f || head[1] !== 0x8b) fail(f.rel, 'not a gzip stream (bad magic)');
+    else checkArchive(f);
   }
 }
 
@@ -138,6 +146,24 @@ if (failures.length > 0) {
 process.stdout.write(
   `validate-artifacts: ${selected.length} engine artifact(s) OK in ${root}\n`,
 );
+
+function checkArchive(f) {
+  const name = basename(f.rel);
+  const isBiber = name === 'biber-vfs.tar.gz';
+  if (!isBiber && !/^texmf(-\w+)*\.tar\.gz$/.test(name)) return;
+  try {
+    const entries = [...tarFiles(gunzipSync(readFileSync(f.abs)))];
+    const programs = entries
+      .filter(([path, body]) => {
+        return isBiber ? isNative(path) : isProgram(path.replace(/^texmf\//, ''), body);
+      })
+      .map(([path]) => path);
+    if (programs.length > 0) fail(f.rel, `has programs for a computer: ${programs.join(', ')}`);
+    else passes.push(`${f.rel} (${entries.length} files)`);
+  } catch (err) {
+    fail(f.rel, `cannot be unpacked: ${err.message}`);
+  }
+}
 
 function checkWasm(f) {
   if (f.size === 0) return; // already reported

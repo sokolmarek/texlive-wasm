@@ -23,6 +23,8 @@
  * added for languages other than English, to load next to a core bundle:
  *   engine-artifacts/texmf-languages-<engine>.tar.gz / .tar.br
  *
+ * No bundle has the programs of the tree that need a computer (scripts/tds/programs.mjs).
+ *
  * The tar is written by a minimal pure-JS USTAR writer (sorted entries,
  * zeroed mtime/uid/gid) so the bytes are reproducible and the script runs
  * identically on Linux, macOS and Windows — no GNU tar required.
@@ -32,21 +34,26 @@
  *   node scripts/pack-tds.mjs --tier core --engine pdflatex
  *   node scripts/pack-tds.mjs --tier full --engine pdflatex
  *   node scripts/pack-tds.mjs --tier languages --engine pdflatex
+ *
+ * `--artifacts <dir>` stands for another folder than engine-artifacts/.
  */
 import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, statSync, readdirSync, existsSync } from 'node:fs';
 import { gzipSync, brotliCompressSync, constants as zlibC } from 'node:zlib';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+
+import { lsR } from './ls-r.mjs';
+import { isProgram } from './tds/programs.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const ARTIFACTS = join(REPO_ROOT, 'engine-artifacts');
-const TEXMF = join(ARTIFACTS, 'texmf');
 
 const args = process.argv.slice(2);
 const argOf = (flag) => {
   const i = args.indexOf(flag);
   return i !== -1 ? args[i + 1] : undefined;
 };
+const ARTIFACTS = resolve(argOf('--artifacts') ?? join(REPO_ROOT, 'engine-artifacts'));
+const TEXMF = join(ARTIFACTS, 'texmf');
 const tier = argOf('--tier') ?? 'full';
 const engine = argOf('--engine');
 // Brotli-11 on a multi-hundred-MB tar costs many minutes. The release only
@@ -76,33 +83,34 @@ try {
 const matcher = loadMatcher();
 
 console.error(`[pack-tds] creating ${stem} tar archive (reproducible, pure JS)...`);
-const files = [];
+const tree = new Map();
 (function walk(dir) {
   for (const name of readdirSync(dir).sort()) {
     const full = join(dir, name);
     const st = statSync(full);
     if (st.isDirectory()) walk(full);
-    else if (st.isFile()) files.push(full);
+    else if (st.isFile()) {
+      const tds = relative(TEXMF, full).replaceAll('\\', '/');
+      const body = readFileSync(full);
+      if (tds !== 'ls-R' && !isProgram(tds, body)) tree.set(tds, body);
+    }
   }
 })(TEXMF);
 
+const files = new Map([...tree].filter(([tds]) => !matcher || matcher(tds)));
+// Of a part of the tree the worker makes its own list.
+if (!matcher) files.set('ls-R', Buffer.from(lsR(files.keys())));
+
 const chunks = [];
-let packed = 0;
-for (const abs of files) {
-  const tds = relative(TEXMF, abs).replaceAll('\\', '/');
-  if (matcher && !matcher(tds)) continue;
-  if (matcher && tds === 'ls-R') continue; // worker regenerates an exact db
-  const rel = 'texmf/' + tds;
-  const data = readFileSync(abs);
-  chunks.push(ustarHeader(rel, data.length), data);
+for (const [tds, data] of files) {
+  chunks.push(ustarHeader(`texmf/${tds}`, data.length), data);
   const pad = (512 - (data.length % 512)) % 512;
   if (pad) chunks.push(Buffer.alloc(pad));
-  packed++;
 }
 chunks.push(Buffer.alloc(1024)); // two empty 512-byte end blocks
 const tar = Buffer.concat(chunks);
 console.error(
-  `[pack-tds] tar: ${(tar.length / 1024 / 1024).toFixed(1)} MB (${packed}/${files.length} files)`,
+  `[pack-tds] tar: ${(tar.length / 1024 / 1024).toFixed(1)} MB (${files.size}/${tree.size} files)`,
 );
 
 // The library unpacks no more than this (MAX_DECOMPRESSED_BYTES in src/vfs/tar.ts).

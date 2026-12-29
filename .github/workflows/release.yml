@@ -101,17 +101,18 @@ jobs:
           if [ "${{ matrix.engine }}" = "xelatex" ]; then
             cp vendor/texlive-source/libs/icu/icu-src/source/data/in/icudt78l.dat staged/
           fi
-          # biber ships its Perl runtime VFS beside the wasm.
+          # biber ships its Perl runtime VFS beside the wasm. The build leaves shared
+          # libraries for Linux in it, which an app for tablets must not download.
           if [ "${{ matrix.engine }}" = "biber" ]; then
-            cp "engine/build/biber/emscripten/biber-vfs.tar.gz" staged/
+            node scripts/strip-biber-vfs.mjs engine/build/biber/emscripten/biber-vfs.tar.gz staged/biber-vfs.tar.gz
           fi
           ls -la staged/
 
       # Nothing leaves this job unchecked: wasm magic, section framing and a
-      # non-empty export section, a size floor, gzip magic on the side-cars, and
-      # the lazy-FS entry points the worker mounts /texmf-dist through. A leg
-      # whose build silently produced nothing fails here instead of packing a
-      # placeholder into the release.
+      # non-empty export section, a size floor, gzip magic on the side-cars, no
+      # program for a computer among biber's files, and the lazy-FS entry points the
+      # worker mounts /texmf-dist through. A leg whose build silently produced
+      # nothing fails here instead of packing a placeholder into the release.
       - name: validate ${{ matrix.engine }} artifact
         run: node scripts/validate-artifacts.mjs staged --engine ${{ matrix.engine }}
 
