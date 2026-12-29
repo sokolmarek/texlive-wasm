@@ -12,6 +12,8 @@ import * as fontsModule from '../scripts/tds/fonts.mjs';
 // @ts-expect-error plain JavaScript without types
 import * as languagesModule from '../scripts/tds/languages.mjs';
 // @ts-expect-error plain JavaScript without types
+import * as licencesModule from '../scripts/tds/licences.mjs';
+// @ts-expect-error plain JavaScript without types
 import * as tfmModule from '../scripts/tds/tfm.mjs';
 // @ts-expect-error plain JavaScript without types
 import { writeLsR as writeLsRUntyped } from '../scripts/ls-r.mjs';
@@ -48,7 +50,7 @@ const languageFiles = languagesModule.languageFiles as (archives: Archives) => {
   files: Files;
   mapLines: string[];
 };
-const underGnuLicence = languagesModule.underGnuLicence as (files: Files) => string[];
+const underCopyleft = licencesModule.underCopyleft as (files: Files) => string[];
 const makeTfm = tfmModule.makeTfm as (afm: object, encoding: string[], options: object) => Buffer;
 const readAfm = tfmModule.readAfm as (text: string) => object;
 const readEncoding = tfmModule.readEncoding as (text: string) => string[];
@@ -273,19 +275,100 @@ describe('the licences of the patterns', () => {
   });
 });
 
-it('finds files under a GNU licence', () => {
-  expect(
-    underGnuLicence(
-      filesOf({
-        'tex/a.sty': '% the GNU LESSER GENERAL\n% PUBLIC LICENSE, either',
-        'tex/b.sty': '% Under the GPL.',
-        'tex/c.sty': '% LPPL 1.3 or later',
-        'tex/babel/magyar.ldf': '% LPPL, GPL or MPL',
-        'tex/logo.pdf': 'xGPL x GPL x',
-        'fonts/type1/d.pfb': '\0GPL\0',
-      }),
-    ),
-  ).toEqual(['tex/a.sty', 'tex/b.sty']);
+/** A font file that holds nothing but the names it has for itself. */
+function sfnt(...names: string[]): Buffer {
+  const utf16 = names.map((name) => Buffer.from(name, 'utf16le').swap16());
+  const table = Buffer.alloc(6 + names.length * 12);
+  table.writeUInt16BE(names.length, 2);
+  table.writeUInt16BE(table.length, 4);
+  let at = 0;
+  utf16.forEach((bytes, i) => {
+    table.writeUInt16BE(3, 6 + i * 12);
+    table.writeUInt16BE(bytes.length, 6 + i * 12 + 8);
+    table.writeUInt16BE(at, 6 + i * 12 + 10);
+    at += bytes.length;
+  });
+  const head = Buffer.alloc(28);
+  head.writeUInt16BE(1, 4);
+  head.write('name', 12, 'latin1');
+  head.writeUInt32BE(28, 20);
+  return Buffer.concat([head, table, ...utf16]);
+}
+
+describe('the licences of what is added', () => {
+  const type1 = (header: string) => Buffer.from(`\x80\x01%!PS\n${header}\ncurrentfile eexec GPL `);
+
+  it('refuses texts under a GNU licence', () => {
+    const texts = {
+      'tex/a.sty': '% the GNU LESSER GENERAL\n% PUBLIC LICENSE, either',
+      'tex/b.sty': '% Under the GPL.',
+      'tex/c.sty': '% 2. under the GNU Public License.',
+      'tex/d.sty': '% License: GPLv3+',
+      'tex/e.lua': '-- License: GPL-2.0-only',
+      'tex/f.sty': '% GNU Free Documentation License',
+    };
+    expect(underCopyleft(filesOf(texts))).toEqual(Object.keys(texts));
+  });
+
+  it('refuses texts that have to stay under the licence they came with', () => {
+    const texts = {
+      'tex/a.sty': '% Based on code by somebody, CC-by-sa-3.0:',
+      'tex/b.sty': '% Creative Commons Attribution-ShareAlike 4.0',
+    };
+    expect(underCopyleft(filesOf(texts))).toEqual(Object.keys(texts));
+  });
+
+  it('reads the header of a font', () => {
+    const files: Files = new Map([
+      ['fonts/type1/public/a/gpl.pfb', type1('/Notice (Version 3.0, GPL) readonly def')],
+      ['fonts/type1/public/a/gnu.pfb', type1('%Copyright: GNUFreeFont, GNU 3.0')],
+      [
+        'fonts/type1/public/a/two.pfb',
+        type1('%Copyright: GNU General Public\n%Copyright: License'),
+      ],
+      ['fonts/type1/public/a/free.pfb', type1('/Notice (SIL Open Font License) readonly def')],
+      ['fonts/opentype/public/a/gpl.otf', sfnt('A Font', 'GNU General Public License')],
+      ['fonts/truetype/public/a/gpl.ttf', sfnt('Under the GPL')],
+      ['fonts/truetype/public/a/free.ttf', sfnt('A Font', 'Open Font License')],
+    ]);
+    expect(underCopyleft(files)).toEqual([...files.keys()].filter((p) => !p.includes('free')));
+  });
+
+  it('lets other licences and other words through', () => {
+    const texts = {
+      'tex/a.sty': '% LPPL 1.3 or later, by <somebody@gnu.org>',
+      'tex/b.sty': '\\newcommand{\\gplus}{} \\newcommand{\\ccShareAlike}{}',
+      'tex/logo.pdf': 'Producer (GPL Ghostscript 9.18)',
+      'fonts/tfm/a.tfm': 'x GPL x',
+      'fonts/enc/a.enc': '/copyright /copyleft /logicalnot',
+    };
+    expect(underCopyleft(filesOf(texts))).toEqual([]);
+  });
+
+  it('knows newtx, newpx and what offers another licence, and nothing near them', () => {
+    const gpl = type1('/Notice (Version 3.0, GPL) readonly def');
+    const known = [
+      'fonts/type1/public/newtx/txsys.pfb',
+      'fonts/type1/public/newpx/pxsys.pfb',
+      'fonts/type1/public/libertine/LinLibertineT.pfb',
+      'tex/generic/babel-hungarian/magyar.ldf',
+      'tex/latex/iscram/iscram.cls',
+      'tex/latex/acmart/acmart.cls',
+    ];
+    const others = [
+      'fonts/type1/public/newzx/txsys.pfb',
+      'fonts/type1/public/newtxtt/tt.pfb',
+      'tex/latex/newtx/newtxmath.sty',
+      'tex/generic/babel-hungarian/other.ldf',
+      'tex/latex/acmart/acmcopyright.sty',
+    ];
+    const files = new Map([...known, ...others].map((path) => [path, gpl]));
+    expect(underCopyleft(files)).toEqual(others);
+  });
+
+  it('has no package whose code has to stay under CC BY-SA', () => {
+    expect(readPins().groups['packages']).not.toHaveProperty('novel');
+  });
 });
 
 describe('the font map', () => {

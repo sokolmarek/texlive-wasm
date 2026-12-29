@@ -102,7 +102,7 @@ export function languageDatLua(archives) {
 }
 
 const PERMISSIVE = /^(BSD|LPPL|MIT)\b/;
-/** Under the GNU GPL. The maintainer decided to ship these two, and no others. */
+/** Under the GNU GPL. The maintainer decided to ship these two, and no other patterns. */
 const GPL_PATTERNS = ['hyph-cs.tex', 'hyph-sk.tex'];
 /** Pattern files without a header that lists licences. Their own words, or those
  *  of the package they are part of, let anybody pass them on. */
@@ -235,22 +235,6 @@ export function languageFiles(archives) {
   cbGreek(archives['cbfonts-fd'], archives.cbfonts, files, mapLines);
   return { files, mapLines };
 }
-
-/** Offers the LPPL as well. */
-const GNU_AMONG_OTHERS = ['magyar.ldf'];
-
-/** The files that name a GNU licence, which nobody has agreed to pass on. */
-export const underGnuLicence = (files) =>
-  [...files.keys()].filter(
-    (path) =>
-      // Fonts and pictures can contain any three letters.
-      /^(tex|bibtex|makeindex)\//.test(path) &&
-      !/\.(pdf|eps|png|jpe?g)$/.test(path) &&
-      !GNU_AMONG_OTHERS.some((name) => path.endsWith(`/${name}`)) &&
-      /\bGNU\s+((lesser|library|affero)\s+)?general\s+public\s+licen[sc]e|\b[LA]?GPL\b/i.test(
-        files.get(path).toString('latin1').replace(/%+/g, ''),
-      ),
-  );
 
 // One size of CM Unicode for every style: series, shape, and the font file.
 const CYRILLIC_STYLES = {

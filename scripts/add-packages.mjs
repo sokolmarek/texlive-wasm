@@ -25,8 +25,8 @@ import {
   languageDatLua,
   languageFiles,
   patternFiles,
-  underGnuLicence,
 } from './tds/languages.mjs';
+import { underCopyleft } from './tds/licences.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TREE = join(ROOT, 'engine-artifacts/texmf');
@@ -79,12 +79,6 @@ const added = new Map();
 for (const { files } of [languages, ...rest, t1]) {
   for (const [path, body] of files) added.set(path, body);
 }
-const gnu = underGnuLicence(added);
-if (gnu.length > 0) {
-  console.error(`These files are under a GNU licence:\n  ${gnu.join('\n  ')}`);
-  process.exit(1);
-}
-
 if (groups.patterns) {
   // Two of these are under the GPL by the decision that languages.mjs explains.
   for (const [path, body] of patternFiles(groups.patterns)) added.set(path, body);
@@ -94,6 +88,11 @@ if (groups.patterns) {
   ]) {
     added.set(`tex/generic/config/${name}`, Buffer.from(list, 'latin1'));
   }
+}
+const refused = underCopyleft(added);
+if (refused.length > 0) {
+  console.error(`These files are under a copyleft licence:\n  ${refused.join('\n  ')}`);
+  process.exit(1);
 }
 
 const mapLines = [t1, languages, ...rest].flatMap((from) => from.mapLines);
