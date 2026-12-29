@@ -98,10 +98,12 @@ export interface LatexmkOptions {
    * shares it, so a document that loops forever cannot outlive it by running
    * one more pass. Default: none (each individual invocation still carries
    * the wrapper default, see engines/base DEFAULT_RUN_TIMEOUT_MS).
-   * Enforcing it terminates the engine worker.
+   * It stops the engine that runs just then. See `RunOptions.signal` for what
+   * that does to its handle, and ask `isReady()` before throwing one of
+   * `handles` away: pdfLaTeX usually stays usable.
    */
   timeoutMs?: number;
-  /** Cancels the pipeline — same worker-terminating semantics as `timeoutMs`. */
+  /** Cancels the pipeline, with the same effect on the handles as `timeoutMs`. */
   signal?: AbortSignal;
   /** Verbosity forwarded to engines this driver creates. */
   verbose?: 'silent' | 'info' | 'debug';

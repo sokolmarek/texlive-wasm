@@ -66,7 +66,11 @@ export interface EngineConfig {
   /**
    * How much memory pdfLaTeX may use to remember states of a compile. The next
    * run goes on from the last state that an edit did not touch, and gives the same
-   * result as a run from the start. `false` turns it off; the default is 160 MB.
+   * result as a run from the start, except for the time: TeX looks at the clock once,
+   * when it starts, so a run that goes on keeps the time of the first one. That shows
+   * in `\time` and in the creation date of the PDF. On another day a run always starts
+   * from the beginning. `false` turns it off, also after a run that was cancelled; the
+   * default is 160 MB.
    */
   restorePoints?: false | { maxBytes?: number };
   /** Whether to use a Web Worker (default: true in browser, false in Node). */
@@ -91,6 +95,11 @@ export interface FileInput {
   content: string | Uint8Array;
 }
 
+/**
+ * One run of an engine. pdfLaTeX can go on from the middle of an earlier run, and the
+ * time in the document is then still that of the first one, see
+ * `EngineConfig.restorePoints`.
+ */
 export interface RunOptions {
   /** argv after the program name. e.g. ['--no-shell-escape', 'main.tex']. */
   args: string[];
@@ -113,7 +122,8 @@ export interface RunOptions {
   timeoutMs?: number;
   /**
    * Stops the run, which then rejects. pdfLaTeX listens between two commands, and
-   * its handle can be used again: the next run even goes on where this one stopped.
+   * its handle can be used again: with restore points the next run even goes on where
+   * this one stopped.
    * The other engines, and a macro that never ends, can only be stopped with their
    * worker. Ask `isReady()` which of the two it was.
    * Consumed on the main thread — an AbortSignal is not structured-cloneable
