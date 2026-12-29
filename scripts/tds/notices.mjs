@@ -64,7 +64,7 @@ const CATALOGUE = {
 export const BUNDLE_FILES = ['NOTICE', 'PACKAGES.txt', ...Object.keys(BUNDLE_TEXTS)];
 
 /** A licence text, or an error: nothing is packed without it. */
-export function readText(name, folder = TEXTS) {
+function readText(name, folder = TEXTS) {
   // This one is in the root of the repository, where pack-release.mjs has it from.
   const path = name === 'LICENSE.TL' ? join(ROOT, name) : join(folder, name);
   let text;
@@ -236,4 +236,112 @@ export function bundleLicences(files, pins, version, folder = TEXTS) {
   return new Map(
     BUNDLE_FILES.map((name) => [`licenses/${name}`, contents[name] ?? readText(name, folder)]),
   );
+}
+
+const GPL = 'is under the GNU General Public License (GPL-2.0.txt)';
+const ENGINES = {
+  pdflatex: {
+    program: 'pdfTeX',
+    folder: 'texk/web2c/pdftexdir',
+    licence: `${GPL}, version 2 or later`,
+    texts: ['GPL-2.0.txt'],
+    changes: `pdfTeX was changed for this project in December 2026, so that a run can go on from
+      a restore point: engine/patches/01-pdftex-restore-points.patch.`,
+  },
+  xelatex: {
+    program: 'XeTeX',
+    folder: 'texk/web2c/xetexdir',
+    licence: 'has a licence of its own (XeTeX-COPYING.txt)',
+    texts: ['XeTeX-COPYING.txt'],
+  },
+  lualatex: {
+    program: 'LuaTeX',
+    folder: 'texk/web2c/luatexdir',
+    licence: `${GPL}, version 2 or later`,
+    texts: ['GPL-2.0.txt'],
+  },
+  bibtexu: { program: 'BibTeXu', folder: 'texk/bibtex-x', licence: GPL, texts: ['GPL-2.0.txt'] },
+  xdvipdfmx: {
+    program: 'xdvipdfmx',
+    folder: 'texk/dvipdfm-x',
+    licence: `${GPL}, version 2 or later`,
+    texts: ['GPL-2.0.txt'],
+  },
+  makeindex: {
+    program: 'MakeIndex',
+    folder: 'texk/makeindexk',
+    licence: 'has a licence of its own (MakeIndex-COPYING.txt)',
+    texts: ['MakeIndex-COPYING.txt'],
+  },
+};
+
+/** The files that pack-release.mjs writes beside an engine. */
+export const ENGINE_FILES = [
+  'NOTICE',
+  'LICENSE.TL',
+  'LGPL-2.1.txt',
+  ...new Set(Object.values(ENGINES).flatMap(({ texts }) => texts)),
+];
+
+function texliveNotice(engine, { version, commit, license }) {
+  const { program, folder, licence, changes = '' } = ENGINES[engine];
+  return [
+    `${program}, compiled to WebAssembly for texlive-wasm ${version}`,
+    paragraph(`${program} is a part of TeX Live and ${licence}. It is linked with kpathsea, which
+      is under the GNU Lesser General Public License, version 2.1 or later (LGPL-2.1.txt), and
+      with other libraries of TeX Live, whose licences are beside their source.
+      ${license ? 'LICENSE.TL has the general conditions of TeX Live.' : ''}`),
+    paragraph(`This is not the original program. ${changes} The changes for the build are in the
+      folder engine/ of texlive-wasm, which itself is under the MIT License. There is no
+      warranty.`),
+    [
+      'The complete source:',
+      `  texlive-wasm ${version}, with the build scripts in engine/`,
+      `    ${REPOSITORY}/tree/${version}`,
+      `  TeX Live, with ${program} in ${folder}/ and the libraries in libs/ and texk/`,
+      `    https://github.com/TeX-Live/texlive-source/tree/${commit}`,
+    ].join('\n'),
+  ];
+}
+
+function biberNotice({ version, license }) {
+  const script = readFileSync(join(ROOT, 'engine/scripts/biber/spike-build.sh'), 'utf8');
+  const [perl, biber] = ['PERL', 'BIBER'].map(
+    (name) => new RegExp(`^${name}_VERSION=(\\S+)$`, 'm').exec(script)[1],
+  );
+  return [
+    `Biber, compiled to WebAssembly for texlive-wasm ${version}`,
+    paragraph(`Biber ${biber} is by Philip Kime and François Charette and under the Artistic
+      License 2.0. It runs in Perl ${perl}, which is under the GNU General Public License or the
+      Artistic License. The Perl modules in biber-vfs.tar.gz and the libraries in biber.wasm have
+      their own licences, which their source states.
+      ${license ? 'LICENSE.TL has the general conditions of TeX Live, which has Biber, too.' : ''}`),
+    paragraph(`These are not the original programs: engine/scripts/biber/ in texlive-wasm has the
+      changes for the build. texlive-wasm itself is under the MIT License. There is no
+      warranty.`),
+    [
+      'The complete source:',
+      `  texlive-wasm ${version}: spike-build.sh in engine/scripts/biber/ names the archives of all`,
+      '  programs and libraries, and cpan-lock.txt beside it those of the other Perl modules',
+      `    ${REPOSITORY}/tree/${version}/engine/scripts/biber`,
+      `  Biber: https://github.com/plk/biber/tree/v${biber}`,
+      `  Perl: https://www.cpan.org/src/5.0/perl-${perl}.tar.gz`,
+      '  The Artistic License 2.0: https://www.perlfoundation.org/artistic-license-20.html',
+    ].join('\n'),
+  ];
+}
+
+/**
+ * The files about licences beside an engine, by name. `commit` is that of
+ * vendor/texlive-source, and `license` is LICENSE.TL, or null in a local archive.
+ */
+export function engineLicences(engine, about) {
+  const isBiber = engine === 'biber';
+  const texts = isBiber ? [] : [...ENGINES[engine].texts, 'LGPL-2.1.txt'];
+  const notice = (isBiber ? biberNotice(about) : texliveNotice(engine, about)).join('\n\n');
+  return new Map([
+    ['NOTICE', Buffer.from(`${notice}\n`)],
+    ...(about.license ? [['LICENSE.TL', about.license]] : []),
+    ...texts.map((name) => [name, readText(name)]),
+  ]);
 }

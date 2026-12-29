@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -264,5 +264,91 @@ describe('programs that need a computer', () => {
     expect(output).toMatch(
       /core-pdflatex\.tar\.gz: has programs for a computer: texmf\/tex\/a\.py, texmf\/tex\/a\.jar$/m,
     );
+  });
+});
+
+describe('the archive of an engine', () => {
+  const version = `v${JSON.parse(readFileSync(join(SCRIPTS, '../package.json'), 'utf8')).version}`;
+  const lsTree = spawnSync('git', ['ls-tree', 'HEAD', '../vendor/texlive-source'], {
+    cwd: SCRIPTS,
+    encoding: 'utf8',
+  }).stdout;
+  const commit = lsTree.split(/\s/)[2]!;
+  const release = (artifacts: string) =>
+    run('pack-release.mjs', '--artifacts', artifacts, '--out', join(artifacts, 'release'));
+
+  /** The files beside the engine, from the archives that a release would have. */
+  function packed(engines: string[]) {
+    const artifacts = folder(
+      Object.fromEntries(
+        engines.flatMap((engine) => [
+          [`${engine}/emscripten/${engine}.js`, 'glue'],
+          // Left by an earlier run.
+          [`${engine}/emscripten/NOTICE`, 'old'],
+          [`${engine}/emscripten/GPL-2.0.txt`, 'old'],
+        ]),
+      ),
+    );
+    const { status, output } = release(artifacts);
+    expect(status, output).toBe(0);
+    return Object.fromEntries(
+      engines.map((engine) => {
+        const archive = readFileSync(join(artifacts, `release/${engine}-emscripten.tar.gz`));
+        const files = Array.from(tarFiles(gunzipSync(archive)), ([name, body]) => [
+          name.slice(`${engine}/emscripten/`.length),
+          body.toString(),
+        ]);
+        expect(new Set(files.map(([name]) => name)).size).toBe(files.length);
+        return [engine, Object.fromEntries(files) as Record<string, string>];
+      }),
+    );
+  }
+
+  it('has the texts of its licences and says where its source is', () => {
+    const texts = {
+      pdflatex: ['GPL-2.0.txt', 'LGPL-2.1.txt'],
+      xelatex: ['LGPL-2.1.txt', 'XeTeX-COPYING.txt'],
+      lualatex: ['GPL-2.0.txt', 'LGPL-2.1.txt'],
+      bibtexu: ['GPL-2.0.txt', 'LGPL-2.1.txt'],
+      xdvipdfmx: ['GPL-2.0.txt', 'LGPL-2.1.txt'],
+      makeindex: ['LGPL-2.1.txt', 'MakeIndex-COPYING.txt'],
+      biber: [],
+    };
+    const engines = packed(Object.keys(texts));
+    for (const [engine, names] of Object.entries(texts)) {
+      const files = engines[engine]!;
+      const notice = files['NOTICE']!;
+      expect(Object.keys(files).sort()).toEqual(
+        [`${engine}.js`, 'LICENSE.TL', 'NOTICE', ...names].sort(),
+      );
+      for (const name of names) {
+        const text = readFileSync(join(SCRIPTS, 'data/licenses', name), 'utf8');
+        expect(files[name] === text, `${engine}: ${name}`).toBe(true);
+        expect(notice).toContain(name);
+      }
+      expect(notice).toContain(`https://github.com/sokolmarek/texlive-wasm/tree/${version}`);
+      expect(notice).not.toMatch(/breakdown|undefined|null/);
+      if (engine !== 'biber') {
+        expect(commit).toMatch(/^[0-9a-f]{40}$/);
+        expect(notice).toContain(`https://github.com/TeX-Live/texlive-source/tree/${commit}\n`);
+      }
+    }
+    expect(engines['biber']!['NOTICE']).toMatch(/Biber 2\.\d+[^]*Artistic[^]*Perl 5\.\d+\.\d+/);
+  });
+
+  it('names each patch', () => {
+    const notices = Object.values(packed(['pdflatex', 'xelatex', 'lualatex', 'makeindex']));
+    const patches = readdirSync(join(SCRIPTS, '../engine/patches'));
+    for (const patch of patches.filter((name) => name.endsWith('.patch'))) {
+      expect(notices.some((files) => files['NOTICE']!.includes(`engine/patches/${patch}`))).toBe(
+        true,
+      );
+    }
+  });
+
+  it('is not made next to a TeX tree that has no bundle', () => {
+    const { status, output } = release(folder({ ...TREE, 'pdflatex/emscripten/a.js': 'glue' }));
+    expect(status).toBe(1);
+    expect(output).toContain('Run scripts/pack-tds.mjs first');
   });
 });
