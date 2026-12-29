@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * texlive-wasm CLI — fetches engine artifacts and TDS bundles from the
+ * texlive-wasm CLI: fetches engine artifacts and TDS bundles from the
  * matching GitHub Release.
  *
  *   npx @typeward/texlive-wasm download-assets [dest]
@@ -8,10 +8,10 @@
  *     Default version: v<package.json version> (or $TEXLIVE_WASM_VERSION)
  *     Default assets:  all .tar.gz + icudt78l.dat.gz listed in the release's
  *                      checksums.json, without the TDS bundles that only hold
- *                      parts of texmf.tar.gz (that one is large — pass --assets
+ *                      parts of texmf.tar.gz (that one is large; pass --assets
  *                      to narrow the download down).
  *
- *   npx @typeward/texlive-wasm download-assets --tag v0.1.0 ./static/wasm
+ *   npx @typeward/texlive-wasm download-assets ./static/wasm
  *   npx @typeward/texlive-wasm download-assets --assets pdflatex-emscripten,texmf-core-pdflatex,icudt78l.dat.gz
  *     (asset names match checksums.json keys; the .tar.gz/.gz suffix may be omitted)
  *   npx @typeward/texlive-wasm version
@@ -19,8 +19,8 @@
  * Engine archives are unpacked to <dest>/<engine>/<target>/ and the download
  * is discarded. TDS bundles (texmf*.tar.gz) are
  * BOTH unpacked to <dest>/texmf/ and kept as archives: the library's
- * `bundleUrl` — and examples/tauri's HEAD probe for
- * <dest>/texmf-core-<engine>.tar.gz — fetch the archive itself over HTTP.
+ * `bundleUrl` (and examples/tauri's HEAD probe for
+ * <dest>/texmf-core-<engine>.tar.gz) fetch the archive itself over HTTP.
  */
 
 'use strict';
@@ -96,8 +96,7 @@ function parseFlags(argv) {
     return;
   }
   if (command === 'version') {
-    const pkg = require(path.join(__dirname, '..', 'package.json'));
-    process.stdout.write(pkg.version + '\n');
+    process.stdout.write(wrapperVersion() + '\n');
     return;
   }
   if (command === 'download-assets') {
@@ -186,14 +185,14 @@ async function downloadAssets(opts) {
     if (TDS_BUNDLE.test(name)) {
       // A TDS bundle serves two consumers at once: the worker fetches the
       // archive by URL (bundleUrl / the Tauri core-bundle probe), while
-      // TauriFS and the manifest backends read the unpacked tree. Keep both —
+      // TauriFS and the manifest backends read the unpacked tree. Keep both:
       // extracting and deleting the archive would break the first.
       fs.writeFileSync(path.join(dest, name), buf);
       if (name.endsWith('.tar.gz')) {
         await extractTarGz(buf, dest);
         log(`  kept ${name} and unpacked it into texmf/`);
       } else {
-        // .tar.br — no DecompressionStream('br') in WebKit, so we never
+        // .tar.br: there is no DecompressionStream('br') in WebKit, so we never
         // publish these; if one shows up, keep the bytes and leave it alone.
         log(`  kept ${name}`);
       }
@@ -221,15 +220,19 @@ function resolveTag() {
   return `v${wrapperVersion()}`;
 }
 
+function wrapperPackage() {
+  return require(path.join(__dirname, '..', 'package.json'));
+}
+
 function wrapperVersion() {
-  return require(path.join(__dirname, '..', 'package.json')).version;
+  return wrapperPackage().version;
 }
 
 /**
  * The version contract: wrapper npm version == release tag == the `version`
  * inside that release's checksums.json. Engine assets are only guaranteed to
  * work with the wrapper they were built beside, and the failure mode of a
- * mismatch is not a clean error — it is an engine that loads a format file
+ * mismatch is not a clean error: it is an engine that loads a format file
  * from another TL build and dies inside kpathsea. So say so here, loudly,
  * where the two versions first meet.
  */
@@ -250,7 +253,7 @@ function assertVersionsAgree(tag, assetVersion, allow) {
   const message =
     `version mismatch: ${problems.join('; ')}.\n` +
     `  The wrapper, the release tag and the asset manifest must be the same version.\n` +
-    `  Install the matching wrapper (npm i texlive-wasm@${tag.replace(/^v/, '')}), pass --tag v${wrapper},\n` +
+    `  Install the matching wrapper (npm i ${wrapperPackage().name}@${tag.replace(/^v/, '')}), pass --tag v${wrapper},\n` +
     `  or pass --allow-version-mismatch if you really are mixing them on purpose.`;
   if (!allow) throw new Error(message);
   log(`WARNING: ${message}`);
