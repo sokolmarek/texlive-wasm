@@ -13,6 +13,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { WorkerImpl, type BackendHost, type BackendMeta } from '../src/core/worker';
 import { createRestoreEngine } from './restore-engine';
 import { createFakeModule, type FakeFs, type FakeModuleOptions } from './worker-fs';
@@ -231,12 +233,12 @@ describe('worker: run', () => {
   });
 
   it.each([
-    ['with restore points', () => createRestoreEngine(undefined, 1, ['main.log'])],
+    ['with restore points', () => createRestoreEngine(undefined, 1, { 'main.log': 'the log' })],
     [
       'without',
       () =>
         createFakeModule({
-          callMain: (_args, fs) => (fs.writeFile('/project/sub/main.log', 'main.log after'), 0),
+          callMain: (_args, fs) => (fs.writeFile('/project/sub/main.log', 'the log'), 0),
         }),
     ],
   ])('finds the log in the folder where the engine works, %s', async (_name, make) => {
@@ -247,7 +249,7 @@ describe('worker: run', () => {
     const files = [{ path: 'sub/main.tex', content: 'doc' }];
     for (let i = 0; i < 3; i++) {
       const { log, outputs } = await worker.run({ args: ['main.tex'], cwd: '/project/sub', files });
-      expect(log).toContain('main.log after');
+      expect(log).toBe('the log');
       for (const [path, content] of outputs) files.push({ path, content: dec(content)! });
     }
   });
@@ -325,6 +327,53 @@ describe('worker: run', () => {
 
     const result = await worker.run({ args: ['-ini', 'main.tex'], files: [] });
     expect(result.exitCode).toBe(0);
+  });
+});
+
+describe('worker: an engine that has to be replaced', () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  /** Whether nothing holds the engine any more. */
+  const isGone = async (engine: WeakRef<object>) => {
+    for (let i = 0; i < 10 && engine.deref(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      gc();
+    }
+    return engine.deref() === undefined;
+  };
+
+  async function replace(log: string, between?: (worker: WorkerImpl) => Promise<void>) {
+    const engines: WeakRef<object>[] = [];
+    let gone: boolean | null = null;
+    globalThis.__texliveFakeFactory = async () => {
+      if (engines.length > 0) gone = await isGone(engines[0]!);
+      const engine = createRestoreEngine(undefined, 1, { 'main.log': log });
+      engines.push(new WeakRef(engine));
+      return engine;
+    };
+    const tds = tdsMap({ 'tex/latex/late/late.sty': 'late' });
+    const { host, meta } = hostFor(tds);
+    host.list = async () => [...tds.keys()].filter((path) => !path.endsWith('late.sty'));
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+    // The ! is an error, and the log says which.
+    const run = { args: ['main.tex'], files: [{ path: 'main.tex', content: 'text!' }] };
+    await worker.run(run);
+    if (between) {
+      await between(worker);
+      await worker.run(run);
+    }
+    expect(engines).toHaveLength(2);
+    return gone;
+  }
+
+  it('is gone before the next one is made, after new files', async () => {
+    const add = (worker: WorkerImpl) => worker.addFiles([{ path: 'tex/x.sty', content: 'x' }]);
+    expect(await replace('! error', add)).toBe(true);
+  });
+
+  it('is gone before the next one is made, for a package that was missing', async () => {
+    expect(await replace("! LaTeX Error: File `late.sty' not found.")).toBe(true);
   });
 });
 

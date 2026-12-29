@@ -376,15 +376,15 @@ class WorkerImpl implements WorkerApi {
     return module;
   }
 
-  /** The session of this engine, or null if it has to do without. */
-  private async ensureSession(): Promise<Session | null> {
-    if (this.session) return this.session;
+  /** Makes the session of this engine. False if it has to do without. */
+  private async ensureSession(): Promise<boolean> {
+    if (this.session) return true;
     const { restorePoints, lazyTds } = this.config!;
-    if (!this.sessions || this.engineId !== 'pdflatex' || lazyTds === false) return null;
+    if (!this.sessions || this.engineId !== 'pdflatex' || lazyTds === false) return false;
     const module: object = await this.instantiate();
     if (!canResume(module)) {
       this.sessions = false;
-      return null;
+      return false;
     }
     const session = new Session(module as SessionModule, {
       ...(typeof restorePoints === 'object' ? restorePoints : {}),
@@ -392,7 +392,18 @@ class WorkerImpl implements WorkerApi {
     });
     session.mount(this.withIndex());
     this.lazyMounted = true;
-    return (this.session = session);
+    this.session = session;
+    return true;
+  }
+
+  /**
+   * Lets go of the engine and its memory. The next one is made only after this, so that
+   * a tablet never has to hold two: whatever still points to the old one keeps it.
+   */
+  private dropSession(): void {
+    this.session = null;
+    this.output = { stdout: '', stderr: '' };
+    this.told = 0;
   }
 
   /**
@@ -641,10 +652,11 @@ class WorkerImpl implements WorkerApi {
     const inputs = new Map<string, Uint8Array>();
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      const session = await this.ensureSession();
+      // Not in a variable here, which would keep the session while the next is made.
+      const inSession = await this.ensureSession();
       if (this.stopped) throw new CancelledError('the run was cancelled');
-      if (session) {
-        const result = await this.runInSession(session, opts, onPreview);
+      if (inSession) {
+        const result = await this.runInSession(opts, onPreview);
         ({ exitCode, outputs, log } = result);
         stdout += result.stdout;
         stderr += result.stderr;
@@ -652,7 +664,7 @@ class WorkerImpl implements WorkerApi {
         if (exitCode === 0 || attempt === maxRetries) break;
         const missing = parseMissingFiles(log);
         if (missing.length === 0 || (await this.fetchMissingIntoTds(missing)) === 0) break;
-        this.session = null; // Its tree is laid out once.
+        this.dropSession(); // Its tree is laid out once.
         retriesUsed++;
         continue;
       }
@@ -756,7 +768,8 @@ class WorkerImpl implements WorkerApi {
     return Comlink.transfer(result, [...transferables]);
   }
 
-  private async runInSession(session: Session, opts: RunOptions, onPreview?: PreviewCallback) {
+  private async runInSession(opts: RunOptions, onPreview?: PreviewCallback) {
+    const session = this.session!;
     const files = projectFiles(opts);
     const cwd = workingDir(opts);
     this.output = session;
@@ -782,7 +795,7 @@ class WorkerImpl implements WorkerApi {
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       // After anything but these the memory of the engine cannot be trusted.
-      if (name !== 'EngineCancelledError' && name !== 'EngineOutputLimitError') this.session = null;
+      if (name !== 'EngineCancelledError' && name !== 'EngineOutputLimitError') this.dropSession();
       rethrowIfOom(err);
       throw err;
     }
@@ -804,7 +817,7 @@ class WorkerImpl implements WorkerApi {
       }
       this.tdsFiles.set(rel, normalizeBytes(file.content));
     }
-    if (files.length > 0) this.session = null; // Its tree is laid out once.
+    if (files.length > 0) this.dropSession(); // Its tree is laid out once.
   }
 
   /** -fmt/-cnf-line are web2c TeX-engine conventions; the other engines reject them. */
@@ -952,7 +965,7 @@ class WorkerImpl implements WorkerApi {
     }
     this.glueFactory = null;
     this.wasmModule = null;
-    this.session = null;
+    this.dropSession();
     this.tdsFiles.clear();
     this.varFiles.clear();
   }

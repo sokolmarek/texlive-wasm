@@ -42,7 +42,7 @@ interface Handler {
 export function createRestoreEngine(
   print: (line: string) => void = () => {},
   block = 1,
-  more: string[] = [],
+  more: Record<string, string> = {},
 ): RestoreEngine {
   const HEAPU8 = new Uint8Array(PAGES * PAGE);
   const words = new Int32Array(HEAPU8.buffer);
@@ -83,7 +83,7 @@ export function createRestoreEngine(
     words[STATE / 4 + 1]! += text.length;
   };
   const end = () => {
-    for (const name of more) write(name, `${name} after ${words[STATE / 4]} letters`, 0);
+    for (const [name, text] of Object.entries(more)) write(name, text, 0);
   };
 
   const go = (): number => {

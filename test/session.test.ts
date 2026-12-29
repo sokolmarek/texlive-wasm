@@ -179,7 +179,11 @@ describe('a session', () => {
     'hands back the results of %s in any case, and an .aux file only if it is new',
     async (...c) => {
       const [, text, exit] = c;
-      const engine = createRestoreEngine(undefined, 1, ['main.aux', 'main.log', 'main.synctex.gz']);
+      const engine = createRestoreEngine(undefined, 1, {
+        'main.aux': 'labels',
+        'main.log': 'all is well',
+        'main.synctex.gz': 'places',
+      });
       const session = new Session(engine, { gapMs: 0 });
       session.mount([]);
       // An app that keeps the whole folder, with the results in it.
