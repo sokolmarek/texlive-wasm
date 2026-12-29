@@ -78,7 +78,10 @@ export function createEngineManager(options: EngineManagerOptions): EngineManage
 
   function get(id: EngineId): Slot {
     const existing = slots.get(id);
-    if (existing) {
+    // A cancel or a timeout can kill the worker, and nobody tells the manager.
+    if (existing?.current && !existing.current.isReady()) {
+      slots.delete(id);
+    } else if (existing) {
       existing.lastUsed = ++clock;
       return existing;
     }
@@ -152,8 +155,9 @@ export function createEngineManager(options: EngineManagerOptions): EngineManage
    *
    * The lease is on the engine ID, not on one worker: it re-acquires the slot
    * on every run and pins it BEFORE awaiting anything. So a handle whose worker
-   * was evicted between two compiles transparently gets a fresh one, instead of
-   * throwing "has been disposed" at a caller who did nothing wrong.
+   * was evicted between two compiles, or killed to stop a run, transparently gets
+   * a fresh one, instead of throwing "has been disposed" at a caller who did
+   * nothing wrong.
    */
   function lease(id: EngineId, handle: EngineHandle): EngineHandle {
     return {
