@@ -1,8 +1,25 @@
 import { defineConfig } from 'vite';
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
 import wasm from 'vite-plugin-wasm';
 import topLevelAwait from 'vite-plugin-top-level-await';
 import dts from 'vite-plugin-dts';
+
+/**
+ * Writes the relative imports of a declaration file as moduleResolution NodeNext wants
+ * them. Without the extension it finds nothing there, and with skipLibCheck it does not
+ * say so: every type of the package is `any`.
+ */
+export function withExtensions(file: string, content: string): string {
+  const folder = resolve(__dirname, 'src', relative(resolve(__dirname, 'dist'), dirname(file)));
+  return content.replace(
+    /(\bfrom |\bimport\()(['"])(\.\.?\/[^'"]+)\2/g,
+    (all, how, quote, path) => {
+      const ending = ['.ts', '/index.ts'].find((e) => existsSync(resolve(folder, path + e)));
+      return ending ? `${how}${quote}${path}${ending.replace('.ts', '.js')}${quote}` : all;
+    },
+  );
+}
 
 export default defineConfig({
   // Relative base so the worker asset URL emitted into dist/index.js stays
@@ -19,6 +36,7 @@ export default defineConfig({
       insertTypesEntry: true,
       rollupTypes: false,
       exclude: ['**/*.test.ts', 'test/**'],
+      beforeWriteFile: (filePath, content) => ({ content: withExtensions(filePath, content) }),
     }),
   ],
   build: {
