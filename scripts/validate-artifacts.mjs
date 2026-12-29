@@ -22,7 +22,8 @@
  * what catches the truncated/placeholder writes this gate exists for.
  *
  * The archives with files for the engines (texmf*.tar.gz, biber-vfs.tar.gz) are
- * opened, because no program for a computer may be in them.
+ * opened: no program for a computer may be in them, and those of TeX need the
+ * folder licenses/.
  */
 
 import {
@@ -38,6 +39,7 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import { tarFiles } from './tds/archives.mjs';
+import { BUNDLE_FILES } from './tds/notices.mjs';
 import { isNative, isProgram } from './tds/programs.mjs';
 
 // makeindex.wasm — the smallest engine we ship — is ~190 KB. A 64 KB floor
@@ -158,8 +160,15 @@ function checkArchive(f) {
         return isBiber ? isNative(path) : isProgram(path.replace(/^texmf\//, ''), body);
       })
       .map(([path]) => path);
+    const full = new Set(entries.filter(([, body]) => body.length > 0).map(([path]) => path));
+    const missing = isBiber
+      ? []
+      : BUNDLE_FILES.filter((file) => !full.has(`texmf/licenses/${file}`));
     if (programs.length > 0) fail(f.rel, `has programs for a computer: ${programs.join(', ')}`);
-    else passes.push(`${f.rel} (${entries.length} files)`);
+    if (missing.length > 0) fail(f.rel, `has no licenses/${missing.join(', licenses/')}`);
+    if (programs.length + missing.length === 0) {
+      passes.push(`${f.rel} (${entries.length} files)`);
+    }
   } catch (err) {
     fail(f.rel, `cannot be unpacked: ${err.message}`);
   }

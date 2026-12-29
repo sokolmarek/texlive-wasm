@@ -180,6 +180,9 @@ const ONLY = {
   'cbfonts-fd': () => false,
 };
 
+/** The archives with files that are left out, or made into others. */
+export const TAKEN_IN_PART = Object.keys(ONLY);
+
 /** Whether anything in the tree reads a file of an archive. */
 const isUseful = (path) =>
   /^(tex|bibtex|makeindex|fonts\/(tfm|vf|type1|enc|map|cmap|opentype|truetype))\//.test(path);

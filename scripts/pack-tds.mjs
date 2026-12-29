@@ -23,6 +23,7 @@
  * added for languages other than English, to load next to a core bundle:
  *   engine-artifacts/texmf-languages-<engine>.tar.gz / .tar.br
  *
+ * Every bundle also has texmf/licenses/ (scripts/tds/notices.mjs), whatever its tier.
  * No bundle has the programs of the tree that need a computer (scripts/tds/programs.mjs).
  *
  * The tar is written by a minimal pure-JS USTAR writer (sorted entries,
@@ -43,6 +44,8 @@ import { gzipSync, brotliCompressSync, constants as zlibC } from 'node:zlib';
 import { join, relative, resolve } from 'node:path';
 
 import { lsR } from './ls-r.mjs';
+import { readPins } from './tds/archives.mjs';
+import { bundleLicences } from './tds/notices.mjs';
 import { isProgram } from './tds/programs.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -92,12 +95,18 @@ const tree = new Map();
     else if (st.isFile()) {
       const tds = relative(TEXMF, full).replaceAll('\\', '/');
       const body = readFileSync(full);
-      if (tds !== 'ls-R' && !isProgram(tds, body)) tree.set(tds, body);
+      // Both are made anew; a tree from an unpacked bundle has old ones.
+      if (tds === 'ls-R' || tds.startsWith('licenses/')) continue;
+      if (!isProgram(tds, body)) tree.set(tds, body);
     }
   }
 })(TEXMF);
 
-const files = new Map([...tree].filter(([tds]) => !matcher || matcher(tds)));
+const { version } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
+const files = new Map([
+  ...bundleLicences(tree, readPins(), `v${version}`),
+  ...[...tree].filter(([tds]) => !matcher || matcher(tds)),
+]);
 // Of a part of the tree the worker makes its own list.
 if (!matcher) files.set('ls-R', Buffer.from(lsR(files.keys())));
 
@@ -110,7 +119,7 @@ for (const [tds, data] of files) {
 chunks.push(Buffer.alloc(1024)); // two empty 512-byte end blocks
 const tar = Buffer.concat(chunks);
 console.error(
-  `[pack-tds] tar: ${(tar.length / 1024 / 1024).toFixed(1)} MB (${files.size}/${tree.size} files)`,
+  `[pack-tds] tar: ${(tar.length / 1024 / 1024).toFixed(1)} MB (${files.size} files, ${tree.size} in the tree)`,
 );
 
 // The library unpacks no more than this (MAX_DECOMPRESSED_BYTES in src/vfs/tar.ts).

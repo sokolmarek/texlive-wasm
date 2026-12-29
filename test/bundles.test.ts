@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,10 +10,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript without types
 import * as archivesModule from '../scripts/tds/archives.mjs';
 // @ts-expect-error plain JavaScript without types
+import * as noticesModule from '../scripts/tds/notices.mjs';
+// @ts-expect-error plain JavaScript without types
 import * as programsModule from '../scripts/tds/programs.mjs';
 import { buildTar, type TarSpec } from './helpers';
 
 const tarFiles = archivesModule.tarFiles as (tar: Buffer) => Iterable<[string, Buffer]>;
+const { BUNDLE_FILES } = noticesModule as { BUNDLE_FILES: string[] };
+const bundleLicences = noticesModule.bundleLicences as (
+  files: Map<string, Buffer>,
+  pins: object,
+  version: string,
+  texts?: string,
+) => Map<string, Buffer>;
+const readPins = archivesModule.readPins as () => { groups: Record<string, object> };
 const isProgram = programsModule.isProgram as (path: string, body: Buffer) => boolean;
 
 const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url));
@@ -41,6 +52,7 @@ afterEach(() => {
 
 const TREE = {
   'texmf/ls-R': 'a list of other files',
+  'texmf/licenses/NOTICE': 'of an older bundle',
   'texmf/tex/latex/base/article.cls': 'class',
   'texmf/tex/latex/other/other.sty': 'other',
   'texmf/tex/latex/other/other.py': 'print()',
@@ -66,6 +78,121 @@ function pack(options: string[], name: string, files: Record<string, string> = T
   return contentsOf(join(artifacts, name));
 }
 const WHOLE: [string[], string] = [[], 'texmf.tar.gz'];
+
+describe('the licences in a bundle', () => {
+  /** SHA-256 of the texts as their authors publish them. */
+  const TEXTS = {
+    'AGPL-3.0.txt': '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0',
+    'Apache-2.0.txt': 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',
+    'Bitstream-Vera.txt': 'd6357e31d92a873b9c9cf68f4f3a475bc96fc6ae7d1365dc6ba7157fa3a124d4',
+    'GPL-2.0.txt': 'edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6',
+    'GPL-3.0.txt': '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986',
+    'GUST-FONT-LICENSE.txt': '5eb61bb836bb1845ef668717cb15b382e997748ce2629e4388cc5e4c3fa4e433',
+    'Go-fonts.txt': 'dc588a7ba9130043b67c2380cc03cc6644ed3557f6d5e8589b96acba1c64e343',
+    'LGPL-2.1.txt': '20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95',
+    'LPPL-1.3c.txt': 'c1ae6e179a6d28bbd5c483fbacc744acc75e922d598281dc3390aab26126e163',
+    'OFL-1.1.txt': '1d361a8f8e8ce6e68457dcd93fb56e162e6baa3bbb7e7573a290d44399f6b57e',
+    'XCharter-README.txt': 'c68060692e1742a2940c5445b078f670d7b8fd495978a6f51ecd7853f0ef0b22',
+  };
+  const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const licencesOf = (files: Map<string, Buffer>) =>
+    [...files].filter(([name]) => name.startsWith('texmf/licenses/'));
+
+  it('are the same in every bundle, whatever its tier takes', () => {
+    const whole = new Map(licencesOf(pack(...WHOLE)));
+    expect([...whole.keys()].sort()).toEqual(
+      BUNDLE_FILES.map((name) => `texmf/licenses/${name}`).sort(),
+    );
+    for (const [name, digest] of Object.entries(TEXTS)) {
+      expect(sha256(whole.get(`texmf/licenses/${name}`)!), name).toBe(digest);
+    }
+    expect(whole.get('texmf/licenses/NOTICE')!.toString()).toMatch(
+      /^The TeX tree of texlive-wasm v/,
+    );
+    for (const [tier, name] of [
+      ['full', 'texmf-pdflatex.tar.gz'],
+      ['core', 'texmf-core-pdflatex.tar.gz'],
+      ['languages', 'texmf-languages-pdflatex.tar.gz'],
+    ]) {
+      const files = pack(['--tier', tier!, '--engine', 'pdflatex'], name!);
+      expect(new Map(licencesOf(files)), name).toEqual(whole);
+      expect(files.has('texmf/tex/latex/other/other.sty')).toBe(tier === 'full');
+    }
+  });
+
+  it('stop the packing when a text is missing or empty', () => {
+    const texts = Object.fromEntries(Object.keys(TEXTS).map((name) => [name, 'text']));
+    const { 'GPL-2.0.txt': _, ...others } = texts;
+    const from = (files: Record<string, string>) => () =>
+      bundleLicences(new Map(), readPins(), 'v1.0.0', folder(files));
+    expect(from(texts)).not.toThrow();
+    expect(from(others)).toThrow(/GPL-2\.0\.txt is missing/);
+    expect(from({ ...others, 'GPL-2.0.txt': '' })).toThrow(/GPL-2\.0\.txt is empty/);
+  });
+
+  it('name every added package with its archive', () => {
+    const list = bundleLicences(new Map(), readPins(), 'v1.0.0')
+      .get('licenses/PACKAGES.txt')!
+      .toString();
+    for (const name of Object.values(readPins().groups).flatMap((group) => Object.keys(group))) {
+      expect(list).toMatch(
+        new RegExp(`^${name}: \\S.*\n  https://\\S+/archive/${name}\\.tar\\.xz$`, 'm'),
+      );
+    }
+    expect(list).toContain('hyphen-slovak: gpl2 or later\n');
+    expect(list).toContain('hyphen-thai: as the header of each pattern file says\n');
+    expect(list).not.toMatch(/undefined|unknown/);
+  });
+
+  it('come with a notice of what asks for more than the others', () => {
+    const gpl = '%!PS\n/Notice (Version 3.1, GPL) readonly def\neexec';
+    const files = {
+      'fonts/type1/public/newtx/a.pfb': gpl,
+      'fonts/type1/public/other/a.pfb': '%!PS\n/Notice (LPPL) readonly def\neexec GPL',
+      'tex/latex/gnu/a.sty': '% under the GNU General Public License',
+      'tex/latex/alike/a.sty': '% Creative Commons Attribution-ShareAlike 4.0',
+      'bibtex/bst/aastex/aasjournal.bst':
+        '% This file may not be distributed\n% in exchange for money',
+      'bibtex/bst/hc/hc-de.bst': '% It may not be distributed in exchange for money.',
+    };
+    const notice = bundleLicences(
+      new Map(Object.entries(files).map(([path, body]) => [path, Buffer.from(body)])),
+      readPins(),
+      'v1.0.0',
+    )
+      .get('licenses/NOTICE')!
+      .toString();
+    const sections = Object.fromEntries(
+      notice
+        .split(/\n\n(?=[A-Z][A-Z ,-]+\n\n)/)
+        .map((section) => [section.slice(0, section.indexOf('\n')), section]),
+    );
+    const patterns = sections['HYPHENATION PATTERNS UNDER THE GNU GPL']!;
+    expect(patterns).toMatch(/1995 Pavel Ševeček[^]*1992 Jana Chlebíková[^]*compiled into/);
+    expect(patterns).toContain('/releases/tag/v1.0.0\n');
+    expect(patterns).toContain('/archive/hyphen-slovak.tar.xz');
+    expect(sections['FONTS UNDER THE GNU GPL']).toMatch(/^ {2}fonts\/type1\/public\/newtx$/m);
+    expect(notice).not.toContain('public/other');
+    expect(sections['OTHER FILES THAT NAME A GNU LICENCE']).toMatch(/^ {2}tex\/latex\/gnu$/m);
+    expect(sections['CREATIVE COMMONS ATTRIBUTION-SHAREALIKE']).toMatch(/^ {2}tex\/latex\/alike$/m);
+    expect(sections['FILES THAT MAY NOT BE SOLD']).toMatch(
+      /\n\n {2}bibtex\/bst\/aastex\/aasjournal\.bst\n {2}bibtex\/bst\/hc\/hc-de\.bst$/,
+    );
+    expect(sections['WHAT WAS CHANGED, AND WHAT WAS TAKEN IN PART']).toContain('lgr*.fd');
+  });
+
+  it('stop the release when they are not there', () => {
+    const root = folder({});
+    const paths = BUNDLE_FILES.filter((name) => name !== 'OFL-1.1.txt');
+    writeFileSync(
+      join(root, 'texmf-core-pdflatex.tar.gz'),
+      gzipSync(buildTar(paths.map((name) => ({ path: `texmf/licenses/${name}`, content: 'a' })))),
+    );
+    const { status, output } = run('validate-artifacts.mjs', root);
+    expect(status).toBe(1);
+    expect(output).toMatch(/texmf-core-pdflatex\.tar\.gz: has no licenses\/OFL-1\.1\.txt$/m);
+  });
+});
 
 describe('programs that need a computer', () => {
   it('are told from the files that an engine reads', () => {
