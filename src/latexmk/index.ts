@@ -5,13 +5,13 @@
  *   1. Run the TeX engine.
  *   2. If `bibtex: 'auto'` and the document contains classic
  *      `\bibliography{…}` — or uses biblatex with `backend=bibtex` — run
- *      bibtexu against the .aux (with biblatex's required `--wolfgang`
- *      capacity mode in the latter case). biblatex documents on the
- *      default biber backend are left alone until biber.wasm ships.
+ *      bibtexu against the .aux. biblatex documents on the default biber
+ *      backend get biber.
  *   3. If `makeindex: 'auto'` and an .idx was produced (or changed), run
  *      makeindex.
- *   4. Re-run the TeX engine until `.aux` stabilizes (max 4 passes) and no
- *      "Rerun to get cross-references right" message appears in the log.
+ *   4. Re-run the TeX engine until its `.aux` files stabilize (max 4 passes)
+ *      and no "Rerun to get cross-references right" message appears in the log.
+ *      With the state of the last compile (`previous`) that is often one pass.
  *   5. For xelatex, run xdvipdfmx on the resulting .xdv.
  *   6. Collect outputs (.pdf, .synctex.gz, .log).
  *
@@ -30,6 +30,7 @@ import type {
   EngineId,
   FileInput,
   LogEntry,
+  Progress,
   RunResult,
 } from '../core/types';
 import type { RunLimits } from '../engines/base';
@@ -72,6 +73,19 @@ export interface LatexmkOptions {
    * false forces a single pass; { maxPasses } caps the loop.
    */
   rerun?: boolean | 'auto' | { maxPasses: number };
+  /**
+   * The `state` of the last compile of this project. The numbers, the bibliography
+   * and the index are then taken from there, and only made again when they changed:
+   * an edit of the text usually takes one pass instead of two or three.
+   */
+  previous?: LatexmkState;
+  /**
+   * Stop at the first TeX error. Default: true. With false the document is
+   * finished as well as possible; `success` is false all the same.
+   */
+  haltOnError?: boolean;
+  /** What the engine that runs now prints, and how many pages are done. */
+  onProgress?: (progress: Progress & { pass: number; engine: EngineId }) => void;
   /** Pass -synctex=1 so the engine emits a .synctex.gz. Default: false. */
   synctex?: boolean;
   /**
@@ -102,6 +116,18 @@ export interface LatexmkOptions {
 export interface LatexmkResult extends CompileResult {
   /** Number of TeX engine passes actually run. */
   passes: number;
+  /** For `previous` of the next compile. Absent after an error. */
+  state?: LatexmkState;
+}
+
+/** What one compile leaves for the next. Can be stored, for example in IndexedDB. */
+export interface LatexmkState {
+  mainTex: string;
+  engine: LatexmkEngine;
+  /** Generated files that TeX reads again. */
+  files: Map<string, Uint8Array>;
+  /** What the bibliography was made from. */
+  bibliography: string | null;
 }
 
 const RERUN_PATTERNS = [
@@ -159,12 +185,24 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
 
   const texExtraArgs = opts.synctex ? ['-synctex=1'] : [];
 
-  let lastAux: string | null = null;
-  let lastBcf: string | null = null;
-  let lastIdx: string | null = null;
+  const previous =
+    opts.previous?.mainTex === opts.mainTex && opts.previous.engine === opts.engine
+      ? opts.previous
+      : null;
+  let outputs = new Map<string, Uint8Array>(previous?.files);
+  let lastAux = previous ? auxOf(outputs) : null;
+  let lastBib = previous?.bibliography ?? null;
+  let lastIdx = previous ? bytesToString(outputs.get(idxPath)) || null : null;
   let pass = 0;
   let exitCode = 0;
-  let outputs = new Map<string, Uint8Array>();
+  /** Of a tool. A later pass of TeX does not make it good. */
+  let toolError = 0;
+  const halt = opts.haltOnError !== false;
+  const toolFails = (code: number): boolean => {
+    toolError ||= code;
+    return halt && code !== 0;
+  };
+  const bibSources = needBibtex || needBiber ? bibliographyFiles(opts.files) : '';
 
   // Everything the next engine invocation needs on disk: the caller's
   // sources overlaid with all generated files so far (fresh .aux/.bbl/.ind
@@ -191,8 +229,10 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   // The deadline covers the pipeline, not one invocation: each engine call
   // gets whatever is left of it, so extra passes cannot extend it.
   const deadline = opts.timeoutMs !== undefined ? performance.now() + opts.timeoutMs : null;
-  const budget = (): RunLimits => {
+  const budget = (engine: EngineId): RunLimits => {
     const limits: RunLimits = {};
+    const { onProgress } = opts;
+    if (onProgress) limits.onProgress = (p) => onProgress({ ...p, pass, engine });
     if (opts.signal) limits.signal = opts.signal;
     if (deadline !== null) {
       const left = Math.ceil(deadline - performance.now());
@@ -209,40 +249,39 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       pass++;
       const result = await tex.compile({
         mainTex: opts.mainTex,
-        files: pass === 1 ? opts.files : materialize(),
+        files: materialize(),
         extraArgs: texExtraArgs,
-        ...budget(),
+        haltOnError: halt,
+        ...budget(opts.engine),
         // XeTeX in WASM cannot spawn xdvipdfmx itself (no popen); we always
         // hold the .xdv and finalize with our own xdvipdfmx pass below.
         ...(isXetex ? { noPdf: true } : {}),
       });
       pushLog(`${opts.engine} ${opts.mainTex}`, result);
-      exitCode = result.exitCode;
       outputs = mergeOutputs(outputs, result.outputs);
-      if (exitCode !== 0) break;
+      // The last pass counts: what the first one misses can be there by then.
+      exitCode = result.exitCode;
+      if (exitCode !== 0 && (halt || !result.outputs.has(isXetex ? xdvPath : pdfPath))) break;
 
       let helpersRan = false;
 
-      // Bibtex on the first pass that produced an .aux.
-      if (pass === 1 && needBibtex && outputs.has(auxPath)) {
+      // Bibtex whenever the citations, the style or a .bib file changed.
+      const cites = needBibtex && outputs.has(auxPath) ? citationsOf(outputs) + bibSources : null;
+      if (cites !== null && cites !== lastBib) {
+        lastBib = cites;
         bibtexWrapper ??= new Bibtexu(wrapperConfig(opts, 'bibtexu', opts.handles?.bibtex));
         const r = await bibtexWrapper.run({
           auxFile: auxPath,
           files: materialize(),
-          ...budget(),
-          // biblatex's aux needs bibtex8's "wolfgang" capacity mode; the
-          // switch is harmless for classic .bst documents but only biblatex
-          // requires it, so keep classic invocations byte-identical.
-          ...(biblatexMode ? { extraArgs: ['--wolfgang'] } : {}),
+          ...budget('bibtexu'),
+          // Without --wolfgang, which biblatex once needed: it lowers the limits
+          // that texmf.cnf sets today.
         });
         pushLog(`bibtexu ${auxPath}`, r);
         outputs = mergeOutputs(outputs, r.outputs);
         // bibtex exit statuses: 0 spotless, 1 warnings, 2 errors, 3 fatal.
         // Warnings are routine (empty fields etc.) and must not abort.
-        if (r.exitCode >= 2) {
-          exitCode = r.exitCode;
-          break;
-        }
+        if (r.exitCode >= 2 && toolFails(r.exitCode)) break;
         helpersRan = true;
       }
 
@@ -250,18 +289,19 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       // control file when options/citations change; a stable .bcf means
       // biber's work is already reflected in the .bbl.
       if (needBiber && outputs.has(bcfPath)) {
-        const bcfNow = bytesToString(outputs.get(bcfPath));
-        if (bcfNow !== lastBcf) {
-          lastBcf = bcfNow;
+        const bcfNow = bytesToString(outputs.get(bcfPath)) + bibSources;
+        if (bcfNow !== lastBib) {
+          lastBib = bcfNow;
           biberWrapper ??= new Biber(wrapperConfig(opts, 'biber', opts.handles?.biber));
-          const r = await biberWrapper.run({ jobname: base, files: materialize(), ...budget() });
+          const r = await biberWrapper.run({
+            jobname: base,
+            files: materialize(),
+            ...budget('biber'),
+          });
           pushLog(`biber ${base}`, r);
           outputs = mergeOutputs(outputs, r.outputs);
           // biber exits 0 on success (warnings included); >=2 is a hard error.
-          if (r.exitCode >= 2) {
-            exitCode = r.exitCode;
-            break;
-          }
+          if (r.exitCode >= 2 && toolFails(r.exitCode)) break;
           helpersRan = true;
         }
       }
@@ -277,7 +317,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
           const r = await makeindexWrapper.run({
             idxFile: idxPath,
             files: materialize(),
-            ...budget(),
+            ...budget('makeindex'),
           });
           pushLog(`makeindex ${idxPath}`, r);
           outputs = mergeOutputs(outputs, r.outputs);
@@ -286,16 +326,13 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
           // document reported as a right one. makeindex exits non-zero only on
           // real errors (a bad style file, unreadable .idx), so treat it like
           // every other helper failure.
-          if (r.exitCode !== 0) {
-            exitCode = r.exitCode;
-            break;
-          }
+          if (toolFails(r.exitCode)) break;
           helpersRan = true;
         }
       }
 
       if (pass >= maxPasses) break;
-      const aux = bytesToString(outputs.get(auxPath));
+      const aux = auxOf(outputs);
       const log = bytesToString(outputs.get(logPath));
       const rerunRequested = RERUN_PATTERNS.some((re) => re.test(log));
       const auxStable = lastAux !== null && aux === lastAux;
@@ -305,14 +342,16 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       if (auxStable && !rerunRequested) break;
     }
 
+    exitCode ||= toolError;
+
     // For xelatex, finalize via xdvipdfmx on the held .xdv.
-    if (isXetex && exitCode === 0 && outputs.has(xdvPath)) {
+    if (isXetex && (exitCode === 0 || !halt) && outputs.has(xdvPath)) {
       xdvipdfmxWrapper ??= new Xdvipdfmx(wrapperConfig(opts, 'xdvipdfmx', opts.handles?.xdvipdfmx));
       const r = await xdvipdfmxWrapper.run({
         xdv: xdvPath,
         pdf: pdfPath,
         files: materialize(),
-        ...budget(),
+        ...budget('xdvipdfmx'),
       });
       pushLog(`xdvipdfmx -o ${pdfPath} ${xdvPath}`, r);
       outputs = mergeOutputs(outputs, r.outputs);
@@ -339,7 +378,39 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   if (pdf) result.pdf = pdf;
   const synctex = outputs.get(synctexPath);
   if (synctex) result.synctex = synctex;
+  if (result.success) {
+    const files = new Map(outputs);
+    for (const path of [pdfPath, xdvPath, logPath, synctexPath]) files.delete(path);
+    result.state = {
+      mainTex: opts.mainTex,
+      engine: opts.engine,
+      files,
+      bibliography: lastBib,
+    };
+  }
   return result;
+}
+
+/** All .aux files: each \\include has one of its own, which the main one only names. */
+function auxOf(outputs: Map<string, Uint8Array>): string {
+  return [...outputs]
+    .filter(([path]) => path.endsWith('.aux'))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([path, bytes]) => `${path}\n${bytesToString(bytes)}`)
+    .join('\n');
+}
+
+/** The lines of the .aux files that BibTeX looks at. */
+function citationsOf(outputs: Map<string, Uint8Array>): string {
+  const lines = auxOf(outputs).match(/^\\(?:citation|bibdata|bibstyle|abx@aux@cite)\b.*$/gm);
+  return (lines ?? []).join('\n');
+}
+
+function bibliographyFiles(files: FileInput[]): string {
+  return files
+    .filter((f) => /\.(?:bib|bst)$/i.test(f.path))
+    .map((f) => `\n${f.path}\n${contentToString(f.content)}`)
+    .join('');
 }
 
 function resolveAuto<T extends boolean | 'auto' | undefined>(

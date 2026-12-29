@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * smoke-biblatex.mjs — full biblatex `backend=bibtex` pipeline:
- * pdflatex → bibtexu --wolfgang → pdflatex ×2, mirroring what latexmk does
+ * pdflatex → bibtexu → pdflatex ×2, mirroring what latexmk does
  * for `\usepackage[backend=bibtex]{biblatex}` documents. Verifies the .bbl
  * is produced, UTF-8 authors survive, and the final PDF resolves citations.
  */
@@ -154,8 +154,8 @@ if (!project.has('main.aux')) {
   process.exit(1);
 }
 
-// bibtexu with biblatex's required wolfgang capacity mode.
-const bib = await runStep('bibtexu', ['--wolfgang', '-l', 'en', 'main.aux'], 'bibtexu --wolfgang');
+// Without --wolfgang: texmf.cnf allows more than that.
+const bib = await runStep('bibtexu', ['-l', 'en', 'main.aux'], 'bibtexu');
 if (bib.code >= 2 || !project.has('main.bbl')) {
   console.error('✗ bibtexu failed or produced no .bbl');
   if (project.has('main.blg')) {

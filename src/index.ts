@@ -33,12 +33,13 @@ export type {
   RunResult,
   FileInput,
   Preview,
+  Progress,
   CompileResult,
   LogEntry,
   VfsBackend,
 } from './core/types';
 
-export type { LatexmkOptions, LatexmkResult, LatexmkEngine } from './latexmk';
+export type { LatexmkOptions, LatexmkResult, LatexmkEngine, LatexmkState } from './latexmk';
 
 export type { EngineWrapperOptions, RunLimits } from './engines/base';
 export { DEFAULT_RUN_TIMEOUT_MS } from './engines/base';

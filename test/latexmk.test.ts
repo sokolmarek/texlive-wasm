@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { latexmk } from '../src/latexmk';
-import type { EngineHandle, EngineId, RunOptions, RunResult } from '../src/core/types';
+import { latexmk, type LatexmkState } from '../src/latexmk';
+import type { EngineHandle, EngineId, FileInput, RunOptions, RunResult } from '../src/core/types';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -193,7 +193,7 @@ describe('latexmk multi-pass orchestration', () => {
     expect(bibtex.calls).toHaveLength(0);
   });
 
-  it('auto-runs bibtexu with --wolfgang for biblatex backend=bibtex documents', async () => {
+  it('auto-runs bibtexu for biblatex backend=bibtex documents', async () => {
     const tex = fakeHandle('pdflatex', ({ n }) => ({
       outputs: { 'main.aux': 'A', 'main.log': 'clean', 'main.pdf': `P${n}` },
     }));
@@ -212,8 +212,8 @@ describe('latexmk multi-pass orchestration', () => {
       handles: { tex, bibtex },
     });
     expect(bibtex.calls).toHaveLength(1);
-    // biblatex requires bibtex8's wolfgang capacity mode.
-    expect(bibtex.calls[0]!.args).toEqual(['--wolfgang', 'main.aux']);
+    // Not with --wolfgang: that sets lower limits than texmf.cnf.
+    expect(bibtex.calls[0]!.args).toEqual(['main.aux']);
   });
 
   it('leaves biber-backend docs alone even when \\bibliography is used as an alias', async () => {
@@ -367,5 +367,119 @@ describe('latexmk multi-pass orchestration', () => {
     expect(makeindex.calls).toHaveLength(1); // .idx unchanged on pass 2 → no rerun
     expect(result.success).toBe(true);
     expect(result.passes).toBeGreaterThanOrEqual(2);
+  });
+
+  describe('with the state of the last compile', () => {
+    const source = (text: string, bib = '@book{a}', extra: FileInput[] = []): FileInput[] => [
+      { path: 'main.tex', content: `${text}\\include{one}\\bibliography{refs}\\printindex` },
+      { path: 'refs.bib', content: bib },
+      ...extra,
+    ];
+    /** An engine whose .aux and .idx follow from the text, as with the real one. */
+    const setup = () => {
+      const tex = fakeHandle('pdflatex', ({ files }) => {
+        const text = files.get('main.tex')!;
+        const of = (mark: string) => (text.match(new RegExp(`${mark}\\w+`, 'g')) ?? []).join();
+        return {
+          outputs: {
+            'main.aux': `\\citation{${of('c')}}\n\\bibdata{refs}\n\\bibcite{${files.get('main.bbl')}}`,
+            'one.aux': `labels ${of('l')}`,
+            'main.idx': of('i'),
+            'main.log': 'clean',
+            'main.pdf': `${text} ${files.get('main.bbl')} ${files.get('main.ind')}`,
+          },
+        };
+      });
+      const bibtex = fakeHandle('bibtexu', ({ files }) => ({
+        outputs: {
+          'main.bbl': `${files.get('refs.bib')} ${files.get('main.aux')!.split('\n')[0]}`,
+        },
+      }));
+      const makeindex = fakeHandle('makeindex', ({ files }) => ({
+        outputs: { 'main.ind': `IND ${files.get('main.idx')}` },
+      }));
+      const handles = { tex, bibtex, makeindex };
+      const calls = () => [tex, bibtex, makeindex].map((h) => h.calls.splice(0).length);
+      const compile = async (files: FileInput[], previous?: LatexmkState) => {
+        const r = await latexmk({
+          engine: 'pdflatex',
+          mainTex: 'main.tex',
+          files,
+          handles,
+          ...(previous ? { previous } : {}),
+        });
+        expect(r.success).toBe(true);
+        return { ...r, calls: calls() };
+      };
+      return { compile };
+    };
+
+    it('an edit of the text takes one pass, with the same document', async () => {
+      const { compile } = setup();
+      const first = await compile(source('text ca la ia '));
+      expect(first.calls).toEqual([3, 1, 1]);
+      const edited = source('other text ca la ia ');
+      const second = await compile(edited, first.state);
+      expect(second.calls).toEqual([1, 0, 0]);
+      const whole = await compile(edited);
+      expect(second.pdf).toEqual(whole.pdf);
+      expect(second.state).toEqual(whole.state);
+    });
+
+    it.each([
+      ['a label in a chapter', source('text ca lb ia '), [2, 0, 0]],
+      ['a citation', source('text cb la ia '), [3, 1, 0]],
+      ['an entry of the bibliography', source('text ca la ia ', '@book{b}'), [3, 1, 0]],
+      ['the index', source('text ca la ib '), [2, 0, 1]],
+    ])('%s is made again', async (_name, edited, calls) => {
+      const { compile } = setup();
+      const { state } = await compile(source('text ca la ia '));
+      const second = await compile(edited, state);
+      expect(second.calls).toEqual(calls);
+      expect(second.pdf).toEqual((await compile(edited)).pdf);
+    });
+
+    it('says nothing about another document', async () => {
+      const { compile } = setup();
+      const { state } = await compile(source('text ca la ia '));
+      const second = await compile(source('text ca la ia '), { ...state!, mainTex: 'other.tex' });
+      expect(second.calls).toEqual([3, 1, 1]);
+    });
+  });
+
+  describe('haltOnError: false', () => {
+    const files = [{ path: 'main.tex', content: '\\printindex' }];
+    const pages = { 'main.aux': 'A', 'main.idx': 'I', 'main.log': '! error', 'main.pdf': 'P' };
+
+    it('finishes a document with errors, and does not call it a success', async () => {
+      const tex = fakeHandle('pdflatex', () => ({ exitCode: 1, outputs: pages }));
+      const makeindex = fakeHandle('makeindex', () => ({ outputs: { 'main.ind': 'IND' } }));
+      const handles = { tex, makeindex };
+      const options = { engine: 'pdflatex', mainTex: 'main.tex', files, handles } as const;
+      const r = await latexmk({ ...options, haltOnError: false });
+      expect(tex.calls.map((c) => c.args.includes('--halt-on-error'))).toEqual([false, false]);
+      expect(tex.calls[1]!.files.get('main.ind')).toBe('IND');
+      expect([r.success, r.exitCode, r.state]).toEqual([false, 1, undefined]);
+      expect(r.pdf).toEqual(enc('P'));
+      tex.calls.length = 0;
+      await latexmk(options);
+      expect(tex.calls).toHaveLength(1);
+    });
+
+    it('gives up without any page, and remembers the error of a tool', async () => {
+      const none = fakeHandle('pdflatex', () => ({ exitCode: 1, outputs: { 'main.log': '!' } }));
+      const options = {
+        engine: 'pdflatex',
+        mainTex: 'main.tex',
+        files,
+        haltOnError: false,
+      } as const;
+      await latexmk({ ...options, handles: { tex: none } });
+      expect(none.calls).toHaveLength(1);
+      const tex = fakeHandle('pdflatex', () => ({ outputs: pages }));
+      const makeindex = fakeHandle('makeindex', () => ({ exitCode: 2 }));
+      const r = await latexmk({ ...options, handles: { tex, makeindex } });
+      expect([r.success, r.exitCode]).toEqual([false, 2]);
+    });
   });
 });
