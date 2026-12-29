@@ -33,6 +33,7 @@ import type {
   Progress,
   RunResult,
 } from '../core/types';
+import { safeRelativePath } from '../core/paths';
 import type { RunLimits } from '../engines/base';
 import { PdfLatex } from '../engines/pdflatex';
 import { XeLatex } from '../engines/xelatex';
@@ -158,6 +159,10 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   const pdfPath = `${base}.pdf`;
   const logPath = `${base}.log`;
   const synctexPath = `${base}.synctex.gz`;
+  // For the caller. No later pass reads them, so none gets them.
+  const results = new Set(
+    ['pdf', 'dvi', 'xdv', 'log', 'blg', 'ilg', 'synctex', 'synctex.gz'].map((e) => `${base}.${e}`),
+  );
 
   const logs: LogEntry[] = [];
   const isXetex = opts.engine === 'xelatex';
@@ -192,7 +197,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   let outputs = new Map<string, Uint8Array>(previous?.files);
   let lastAux = previous ? auxOf(outputs) : null;
   let lastBib = previous?.bibliography ?? null;
-  let lastIdx = previous ? bytesToString(outputs.get(idxPath)) || null : null;
+  let lastIdx = outputs.has(idxPath) ? exactly(outputs.get(idxPath)!) : null;
   let pass = 0;
   let exitCode = 0;
   /** Of a tool. A later pass of TeX does not make it good. */
@@ -202,17 +207,17 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
     toolError ||= code;
     return halt && code !== 0;
   };
-  const bibSources = needBibtex || needBiber ? bibliographyFiles(opts.files) : '';
 
-  // Everything the next engine invocation needs on disk: the caller's
-  // sources overlaid with all generated files so far (fresh .aux/.bbl/.ind
-  // win over any same-named input).
-  const materialize = (): FileInput[] => {
-    const merged = new Map<string, FileInput>();
-    for (const f of opts.files) merged.set(f.path.replace(/^\/+/, ''), f);
-    for (const [path, content] of outputs) merged.set(path, { path, content });
-    return [...merged.values()];
-  };
+  const given = new Map<string, Uint8Array>(
+    opts.files.map((f) => [safeRelativePath(f.path) ?? f.path, contentToBytes(f.content)]),
+  );
+  // The folder of the project as it is now: the caller's files overlaid with all
+  // generated ones so far (fresh .aux/.bbl/.ind win over any same-named input).
+  // An engine does not return an .aux file that came out as the caller gave it, so
+  // whoever wants to know what is in one has to look here.
+  const folder = () => new Map([...given, ...outputs].filter(([path]) => !results.has(path)));
+  const materialize = (): FileInput[] =>
+    [...folder()].map(([path, content]) => ({ path, content }));
 
   const tex = buildTexEngine(opts);
   // Helper wrappers are created lazily, at most once, and disposed at the
@@ -264,9 +269,12 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       if (exitCode !== 0 && (halt || !result.outputs.has(isXetex ? xdvPath : pdfPath))) break;
 
       let helpersRan = false;
+      const now = folder();
 
-      // Bibtex whenever the citations, the style or a .bib file changed.
-      const cites = needBibtex && outputs.has(auxPath) ? citationsOf(outputs) + bibSources : null;
+      // Bibtex whenever the citations, the style or a .bib file changed. The document
+      // can write a .bib file too, so they are looked at after each pass.
+      const cites =
+        needBibtex && now.has(auxPath) ? citationsOf(now) + bibliographyFiles(now) : null;
       if (cites !== null && cites !== lastBib) {
         lastBib = cites;
         bibtexWrapper ??= new Bibtexu(wrapperConfig(opts, 'bibtexu', opts.handles?.bibtex));
@@ -288,8 +296,8 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       // Biber whenever the .bcf appeared or changed — biblatex rewrites the
       // control file when options/citations change; a stable .bcf means
       // biber's work is already reflected in the .bbl.
-      if (needBiber && outputs.has(bcfPath)) {
-        const bcfNow = bytesToString(outputs.get(bcfPath)) + bibSources;
+      if (needBiber && now.has(bcfPath)) {
+        const bcfNow = exactly(now.get(bcfPath)!) + bibliographyFiles(now);
         if (bcfNow !== lastBib) {
           lastBib = bcfNow;
           biberWrapper ??= new Biber(wrapperConfig(opts, 'biber', opts.handles?.biber));
@@ -307,8 +315,8 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       }
 
       // Makeindex whenever the .idx appeared or changed.
-      if (needMakeindex && outputs.has(idxPath)) {
-        const idxNow = bytesToString(outputs.get(idxPath));
+      if (needMakeindex && now.has(idxPath)) {
+        const idxNow = exactly(now.get(idxPath)!);
         if (idxNow !== lastIdx) {
           lastIdx = idxNow;
           makeindexWrapper ??= new Makeindex(
@@ -332,7 +340,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       }
 
       if (pass >= maxPasses) break;
-      const aux = auxOf(outputs);
+      const aux = auxOf(folder());
       const log = bytesToString(outputs.get(logPath));
       const rerunRequested = RERUN_PATTERNS.some((re) => re.test(log));
       const auxStable = lastAux !== null && aux === lastAux;
@@ -350,7 +358,7 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       const r = await xdvipdfmxWrapper.run({
         xdv: xdvPath,
         pdf: pdfPath,
-        files: materialize(),
+        files: [...materialize(), { path: xdvPath, content: outputs.get(xdvPath)! }],
         ...budget('xdvipdfmx'),
       });
       pushLog(`xdvipdfmx -o ${pdfPath} ${xdvPath}`, r);
@@ -391,25 +399,37 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   return result;
 }
 
-/** All .aux files: each \\include has one of its own, which the main one only names. */
-function auxOf(outputs: Map<string, Uint8Array>): string {
-  return [...outputs]
-    .filter(([path]) => path.endsWith('.aux'))
+type Files = ReadonlyMap<string, Uint8Array>;
+
+/** Sorted, because the caller may name its files in another order each time. */
+function textsOf(files: Files, which: RegExp): [path: string, text: string][] {
+  return [...files]
+    .filter(([path]) => which.test(path))
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([path, bytes]) => `${path}\n${bytesToString(bytes)}`)
+    .map(([path, bytes]) => [path, exactly(bytes)]);
+}
+
+/** All .aux files: each \\include has one of its own, which the main one only names. */
+function auxOf(files: Files): string {
+  return textsOf(files, /\.aux$/)
+    .map(([path, text]) => `${path}\n${text}`)
     .join('\n');
 }
 
-/** The lines of the .aux files that BibTeX looks at. */
-function citationsOf(outputs: Map<string, Uint8Array>): string {
-  const lines = auxOf(outputs).match(/^\\(?:citation|bibdata|bibstyle|abx@aux@cite)\b.*$/gm);
-  return (lines ?? []).join('\n');
+/**
+ * What BibTeX sees of the .aux files. Their names belong to it, and so do the lines
+ * with which the main one includes the others: they decide about the order.
+ */
+function citationsOf(files: Files): string {
+  const seen = /^\\(?:citation|bibdata|bibstyle|abx@aux@cite|@input)\b.*$/gm;
+  return textsOf(files, /\.aux$/)
+    .map(([path, text]) => [path, ...(text.match(seen) ?? [])].join('\n'))
+    .join('\n');
 }
 
-function bibliographyFiles(files: FileInput[]): string {
-  return files
-    .filter((f) => /\.(?:bib|bst)$/i.test(f.path))
-    .map((f) => `\n${f.path}\n${contentToString(f.content)}`)
+function bibliographyFiles(files: Files): string {
+  return textsOf(files, /\.(?:bib|bst)$/i)
+    .map(([path, text]) => `\n${path}\n${text}`)
     .join('');
 }
 
@@ -420,6 +440,15 @@ function resolveAuto<T extends boolean | 'auto' | undefined>(
   if (value === true) return true;
   if (value === false) return false;
   return autoFn();
+}
+
+function contentToBytes(content: string | Uint8Array): Uint8Array {
+  return typeof content === 'string' ? new TextEncoder().encode(content) : content;
+}
+
+/** One letter for each byte: two files never look the same, whatever their encoding. */
+function exactly(bytes: Uint8Array): string {
+  return new TextDecoder('latin1').decode(bytes);
 }
 
 function contentToString(content: string | Uint8Array): string {
