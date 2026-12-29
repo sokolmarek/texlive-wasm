@@ -86,4 +86,19 @@ static inline void texlivesizeasked(int name) { (void)name; }
 #endif
 #endif /* __wasi__ */
 
+#if !defined(__EMSCRIPTEN__) && !defined(__wasi__) && !defined(__ASSEMBLER__)
+/* The native helpers of the cross build are made from the same patched source, and
+   web2c builds a whole pdfTeX along with them. Nothing ever runs it. ICU assembles a
+   file with the same flags. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+static inline void texlivecheckpoint(void) {}
+static inline int texliveresuming(void) { return 0; }
+static inline void texlivesizeasked(int name) { (void)name; }
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #endif /* TLWASM_STUBS_FORCE_H */
