@@ -169,6 +169,42 @@ describe('what the last compile left', () => {
   });
 });
 
+describe('a state that does not fit the document any more', () => {
+  const named = (macro: string, more = '') => ({
+    'main.tex': `\\def${macro}{}\\list{toc}\\entry{${macro}}${more}`,
+  });
+
+  it('is given up when TeX stops at it', async () => {
+    const runs = await follow([named('\\mOld'), named('\\mNew'), named('\\mNew', 'text')]);
+    expect(runs).toEqual(['tex tex', 'tex tex tex', 'tex']);
+  });
+
+  it('also when there is only one pass to go', async () => {
+    const compile = setup();
+    const { state } = await compile(named('\\mOld'));
+    const result = await compile(named('\\mNew'), state, { rerun: false });
+    expect(result).toMatchObject({ success: true, passes: 2, ran: 'tex tex' });
+  });
+
+  it('costs one pass when the error is in the document', async () => {
+    const compile = setup();
+    const { state } = await compile(named('\\mOld'));
+    for (let i = 0; i < 2; i++) {
+      const result = await compile(named('\\mOld', '\\mUnknown'), state);
+      expect(result).toMatchObject({ success: false, exitCode: 1, passes: 2, ran: 'tex tex' });
+      expect(result.log).toContain('\\mUnknown');
+    }
+    expect(await compile(named('\\mOld'), state)).toMatchObject({ success: true, passes: 1 });
+  });
+
+  it('is not blamed for an error in a later pass', async () => {
+    const compile = setup();
+    const { state } = await compile(book('\\cite{a}'));
+    const result = await compile(book('\\cite{a}', { 'refs.bib': '\\mUnknown' }), state);
+    expect(result).toMatchObject({ success: false, ran: 'tex bibtex tex' });
+  });
+});
+
 describe('a folder that has all the generated files', () => {
   it('compiles as often as wanted, and sees each edit', async () => {
     const compile = setup();

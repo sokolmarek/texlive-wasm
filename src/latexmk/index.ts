@@ -79,6 +79,9 @@ export interface LatexmkOptions {
    * The `state` of the last compile of this project. The numbers, the bibliography
    * and the index are then taken from there, and only made again when they changed:
    * an edit of the text usually takes one pass instead of two or three.
+   *
+   * A compile with errors returns no state. The one before it can be used until there
+   * is a new one: at worst it does not fit the document any more, which costs one pass.
    */
   previous?: LatexmkState;
   /**
@@ -223,7 +226,10 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   let lastBib = (outputs.has(bblPath) && previous?.bibliography) || null;
   let lastIdx = outputs.has(indPath) ? exactly(outputs.get(idxPath)!) : null;
   let lastAux: string | null = null;
+  /** Whether the next pass finds what the last compile left. */
+  let resumes = previous !== null;
   let pass = 0;
+  let left = maxPasses;
   let exitCode = 0;
   /** Of a tool. A later pass of TeX does not make it good. */
   let toolError = 0;
@@ -272,8 +278,10 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
   };
 
   try {
-    while (pass < maxPasses) {
+    while (left-- > 0) {
       pass++;
+      const resumed = resumes;
+      resumes = false;
       const before = folder();
       const result = await tex.compile({
         mainTex: opts.mainTex,
@@ -289,7 +297,16 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
       outputs = mergeOutputs(outputs, result.outputs);
       // The last pass counts: what the first one misses can be there by then.
       exitCode = result.exitCode;
-      if (exitCode !== 0 && (halt || !result.outputs.has(isXetex ? xdvPath : pdfPath))) break;
+      if (exitCode !== 0 && (halt || !result.outputs.has(isXetex ? xdvPath : pdfPath))) {
+        if (!resumed) break;
+        // An old table of contents can use a command that the document no longer has.
+        // The caller would keep its state after an error, and never get out of it.
+        outputs.clear();
+        lastBib = null;
+        lastIdx = null;
+        left = maxPasses;
+        continue;
+      }
 
       let helpersRan = false;
       const now = folder();
@@ -362,17 +379,14 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
         }
       }
 
-      if (pass >= maxPasses) break;
+      if (left <= 0) break;
       const aux = auxOf(folder());
       const log = bytesToString(outputs.get(logPath));
       const rerunRequested = RERUN_PATTERNS.some((re) => re.test(log));
       // One pass is enough when it left everything as the last compile did. The .aux
       // files do not tell that alone: a list that is printed for the first time, or
       // again, is not in them. Later passes find what the one before wrote.
-      const stable =
-        pass === 1
-          ? previous !== null && !changes(before, result.outputs).some(isKept)
-          : aux === lastAux;
+      const stable = resumed ? !changes(before, result.outputs).some(isKept) : aux === lastAux;
       lastAux = aux;
       // A fresh .bbl/.ind must be folded in by at least one more pass.
       if (helpersRan) continue;
