@@ -41,6 +41,7 @@ const DOCUMENTS = {
   greek: [inLanguage('greek', 'LGR', 'Καλημέρα', '\\usepackage{lmodern}'), 'lgrlmr.fd'],
   vietnamese: [inLanguage('vietnamese', 'T5', 'Tiếng Việt'), 'vntex.sty'],
   newtx: [withFont('newtxtext,newtxmath'), 'newtxtext.sty'],
+  newpx: [withFont('newpxtext,newpxmath'), 'newpxtext.sty'],
   libertine: [withFont('libertine,libertinust1math,inconsolata'), 'libertine.sty'],
   fourier: [withFont('fourier'), 'fourier.sty'],
   gyre: [withFont('tgpagella,tgheros,tgcursor'), 'tgpagella.sty'],
@@ -76,6 +77,14 @@ const DOCUMENTS = {
     'report.cls',
   ],
   acmart: [inClass('acmart'), 'libertine.sty'],
+  // These are set in newtx, and stop without it.
+  asmeconf: [inClass('asmeconf'), 'newtxsf.sty'],
+  asmejour: [inClass('asmejour'), 'newtxsf.sty'],
+  prtec: [
+    // The class loads hyperxmp before hyperref, which this hyperxmp takes for a mistake.
+    `\\csname disable@package@load\\endcsname{hyperxmp}{}${inClass('prtec')}`,
+    'newtxtext.sty',
+  ],
   elsarticle: [inClass('elsarticle'), 'report.cls'],
   ieee: [inClass('IEEEtran'), 'report.cls'],
   llncs: [inClass('llncs'), 'report.cls'],
