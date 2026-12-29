@@ -428,7 +428,8 @@ export async function latexmk(opts: LatexmkOptions): Promise<LatexmkResult> {
 
   const result: LatexmkResult = {
     success: exitCode === 0 && outputs.has(pdfPath),
-    log: bytesToString(outputs.get(logPath)),
+    // The second name is for a main file that TeX does not find.
+    log: bytesToString(outputs.get(logPath) ?? outputs.get('texput.log')),
     logs,
     exitCode,
     passes: pass,

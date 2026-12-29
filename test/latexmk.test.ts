@@ -342,6 +342,18 @@ describe('latexmk multi-pass orchestration', () => {
     expect(result.exitCode).toBe(1);
   });
 
+  it('gives the log of a run that did not find the main file', async () => {
+    const outputs = { 'texput.log': '! Emergency stop.' };
+    const tex = fakeHandle('pdflatex', () => ({ exitCode: 1, outputs }));
+    const r = await latexmk({
+      engine: 'pdflatex',
+      mainTex: 'gone.tex',
+      files: [],
+      handles: { tex },
+    });
+    expect([r.success, r.log]).toEqual([false, '! Emergency stop.']);
+  });
+
   it('runs makeindex when the .idx appears and feeds the .ind back in', async () => {
     const tex = fakeHandle('pdflatex', ({ n, files }) => {
       if (n > 1) expect(files.get('main.ind')).toBe('IND');

@@ -710,7 +710,7 @@ class WorkerImpl implements WorkerApi {
 
       outputs = new Map<string, Uint8Array>();
       collectProduced(FS, '/project', '', inputs, outputs);
-      const logPath = this.logPath(opts);
+      const logPath = this.logPaths(opts).find((path) => pathExists(FS, `/project/${path}`));
       log = logPath ? readTextFile(FS, `/project/${logPath}`) : '';
 
       // Harvest engine-written caches (luaotfload font db, etc.) for the
@@ -790,8 +790,9 @@ class WorkerImpl implements WorkerApi {
             }
           : {}),
       });
-      const logFile = result.outputs.get(this.logPath(opts) ?? '');
-      return { ...result, log: logFile ? new TextDecoder().decode(logFile) : '' };
+      const logPath = this.logPaths(opts).find((path) => result.outputs.has(path));
+      const log = logPath ? new TextDecoder().decode(result.outputs.get(logPath)) : '';
+      return { ...result, log };
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       // After anything but these the memory of the engine cannot be trusted.
@@ -920,23 +921,36 @@ class WorkerImpl implements WorkerApi {
    * derive from the file they were pointed at. Without this, the on-miss
    * lazy fetch is a no-op for every helper: it never even finds a log
    * to read. xdvipdfmx writes no log at all; its diagnostics are on stderr.
+   * The first of these that is there is the one: TeX without its input file has no
+   * job name, and writes to texput.log.
    */
-  private logPath(opts: RunOptions): string | null {
+  private logPaths(opts: RunOptions): string[] {
     const ext = this.engineId && LOG_EXT[this.engineId];
     const stem = this.jobStem(opts.args);
-    // Into the cwd under the job stem, regardless of where the input file lived.
-    return ext && stem ? inWorkingDir(opts, stem + ext) : null;
+    if (!ext) return [];
+    // Under the job stem, regardless of where the input file lived.
+    const paths = stem ? [this.outputPath(opts, stem + ext)] : [];
+    if (TEX_ENGINES.has(this.engineId!)) paths.push(this.outputPath(opts, `texput${ext}`));
+    return paths;
+  }
+
+  /** The path in the project of a file that the engine makes, called `name`. */
+  private outputPath(opts: RunOptions, name: string): string {
+    const folder =
+      this.engineId && TEX_ENGINES.has(this.engineId)
+        ? optionOf(opts.args, 'output-directory')
+        : undefined;
+    return inWorkingDir(opts, folder ? `${folder}/${name}` : name);
   }
 
   /** The files that somebody runs this engine for. */
   private resultsOf(opts: RunOptions): Set<string> {
     const results = new Set<string>();
-    const log = this.logPath(opts);
-    if (log) results.add(log);
+    for (const log of this.logPaths(opts)) results.add(log);
     const stem = this.jobStem(opts.args);
     if (stem && this.engineId && TEX_ENGINES.has(this.engineId)) {
       for (const ext of ['.pdf', '.dvi', '.xdv', '.synctex', '.synctex.gz']) {
-        results.add(inWorkingDir(opts, stem + ext));
+        results.add(this.outputPath(opts, stem + ext));
       }
     }
     if (this.engineId === 'xdvipdfmx') {
@@ -949,8 +963,8 @@ class WorkerImpl implements WorkerApi {
 
   /** Job stem: honors -jobname, else the basename of the tool's input file. */
   private jobStem(args: string[]): string | undefined {
-    const jobArg = args.find((a) => /^--?jobname=/.test(a));
-    if (jobArg) return jobArg.split('=')[1];
+    const jobName = optionOf(args, 'jobname');
+    if (jobName) return jobName;
     const inputRe = INPUT_ARG_RE[this.engineId ?? 'pdflatex'] ?? /\.(tex|ltx)$/i;
     const candidates = args.filter((a) => !a.startsWith('-'));
     // biber is handed a bare jobname ("main"), not a file, so fall back to
@@ -1090,7 +1104,27 @@ function workingDir(opts: RunOptions): string {
 
 /** The path in the project of a file that the engine calls `name`. */
 const inWorkingDir = (opts: RunOptions, name: string): string =>
-  `${workingDir(opts)}/${name}`.slice('/project/'.length);
+  posix(name.startsWith('/') ? name : `${workingDir(opts)}/${name}`).slice('/project/'.length);
+
+/** Without `.`, `..` and empty segments. */
+function posix(path: string): string {
+  const segments: string[] = [];
+  for (const segment of path.split('/')) {
+    if (segment === '..') segments.pop();
+    else if (segment && segment !== '.') segments.push(segment);
+  }
+  return `/${segments.join('/')}`;
+}
+
+/** The value of an option that TeX takes as `-name=value` or `-name value`. */
+function optionOf(args: string[], name: string): string | undefined {
+  for (const [i, arg] of args.entries()) {
+    const [option, ...value] = arg.split('=');
+    if (option !== `-${name}` && option !== `--${name}`) continue;
+    return value.length > 0 ? value.join('=') : args[i + 1];
+  }
+  return undefined;
+}
 
 function normalizeBytes(content: string | Uint8Array): Uint8Array {
   return typeof content === 'string' ? new TextEncoder().encode(content) : content;
@@ -1162,7 +1196,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  *
  * The helper tools each complain in their own dialect — bibtexu wants a
  * .bst, makeindex an .ist, xdvipdfmx a CMap or a font map — and they write
- * those complaints into their own log (.blg/.ilg, see WorkerImpl.logPath),
+ * those complaints into their own log (.blg/.ilg, see WorkerImpl.logPaths),
  * so their patterns live here too.
  */
 function parseMissingFiles(log: string): string[] {

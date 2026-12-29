@@ -254,6 +254,39 @@ describe('worker: run', () => {
     }
   });
 
+  describe.each([
+    [
+      'with restore points',
+      (log: string) => createRestoreEngine(undefined, 1, { [log.replace('/project/', '')]: 'new' }),
+    ],
+    [
+      'without',
+      (log: string) => createFakeModule({ callMain: (_args, fs) => (fs.writeFile(log, 'new'), 0) }),
+    ],
+  ])('finds the log of TeX, %s', (_name, make) => {
+    it.each([
+      ['texput.log', ['gone.tex']],
+      ['out/main.log', ['-output-directory=out', 'main.tex']],
+      ['out/main.log', ['--output-directory', './out/', 'main.tex']],
+      ['out/main.log', ['-output-directory=/project/out', 'main.tex']],
+      ['out/paper.log', ['-output-directory=out', '-jobname', 'paper', 'main.tex']],
+      ['out/texput.log', ['-output-directory=out', 'gone.tex']],
+    ])('%s of %j', async (path, args) => {
+      globalThis.__texliveFakeFactory = async () => make(`/project/${path}`);
+      const { host, meta } = hostFor(tdsMap());
+      const worker = new WorkerImpl();
+      await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+      const files = [
+        { path: 'main.tex', content: 'doc' },
+        { path: 'out/keep', content: '' },
+        // Not the ones that the caller has from before.
+        { path: 'main.log', content: 'old' },
+        { path, content: 'old' },
+      ];
+      expect((await worker.run({ args, files })).log).toBe('new');
+    });
+  });
+
   it('returns an input the engine rewrote', async () => {
     installEngine({
       callMain: (_args, fs) => {
