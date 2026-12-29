@@ -121,6 +121,12 @@ describe('the pinned archives', () => {
     }
   });
 
+  it('include what their packages ask for, also on the site, which goes without the fonts', () => {
+    // The thesis of smoke-packages.mjs loads the first one, asmeconf the second.
+    expect(groups['packages']).toHaveProperty('fontawesome5');
+    expect(groups['fonts']).toHaveProperty('newtxsf');
+  });
+
   it('are refused when their bytes are others', () => {
     const bytes = Buffer.from('archive');
     const sha512 = createHash('sha512').update(bytes).digest('hex');
@@ -573,6 +579,27 @@ describe('the files of the languages', () => {
     expect(table('tex/latex/cbfonts-fd/lgrlmr.fd')).toContain('{m}{n}{<->ssub*cmr/m/n}{}');
     expect(files.has('tex/latex/cbfonts-fd/lgrlcmss.fd')).toBe(false);
     expect(mapLines).toContain('grmn1000 GRMN <grmn1000.pfb');
+  });
+});
+
+describe('the site', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/deploy-site.yml', import.meta.url),
+    'utf8',
+  );
+
+  it('makes a new TeX tree when one of the scripts behind it changes', () => {
+    const [, key] = /key: tds-.*hashFiles\((.*)\)/.exec(workflow)!;
+    const inputs = Array.from(key!.matchAll(/'([^']+)'/g), ([, path]) => path);
+    expect(inputs).toEqual([
+      'scripts/fetch-tds.sh',
+      'scripts/add-packages.mjs',
+      'scripts/ls-r.mjs',
+      'scripts/tds/**',
+      'scripts/data/texlive-packages.json',
+    ]);
+    // An older tree would bring back what was taken out since.
+    expect(workflow).not.toMatch(/^\s*restore-keys:/m);
   });
 });
 
