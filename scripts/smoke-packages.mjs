@@ -87,6 +87,12 @@ const DOCUMENTS = {
     `\\csname disable@package@load\\endcsname{hyperxmp}{}${inClass('prtec')}`,
     'newtxtext.sty',
   ],
+  rollback: [
+    '\\RequirePackage[2022-06-01]{latexrelease}\\documentclass{article}\\begin{document}' +
+      `\\typeout{This is ^^J\\fmtversion}${SHAPES}\\end{document}`,
+    'report.cls',
+    /^2022-06-01$/m,
+  ],
   elsarticle: [inClass('elsarticle'), 'report.cls'],
   ieee: [inClass('IEEEtran'), 'report.cls'],
   llncs: [inClass('llncs'), 'report.cls'],

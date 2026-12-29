@@ -291,6 +291,11 @@ describe('the core bundle for pdfLaTeX', () => {
     const metrics = [...files.keys()].filter((path) => path.endsWith('.tfm'));
     expect(metrics.sort()).toEqual(wanted.map((font) => `texmf/fonts/tfm/${font}.tfm`));
   });
+
+  it('has what a document reads that goes back to an older LaTeX', () => {
+    const path = 'texmf/tex/generic/pdftex/glyphtounicode.tex';
+    expect([...pack(...CORE, { ...TREE, [path]: 'text' }).keys()]).toContain(path);
+  });
 });
 
 describe('a font with the metric of another one', () => {
