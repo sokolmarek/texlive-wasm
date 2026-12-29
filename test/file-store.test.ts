@@ -89,6 +89,18 @@ describe('files of an engine', () => {
     expect(e.store.seenUpTo(f)).toBe(4);
   });
 
+  it('knows that the length of a JPEG file counts from the first byte on', () => {
+    const e = engine();
+    const picture = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+    const file = e.store.create(picture, true, () => e.store.allocFile(9));
+    e.store.read(file, 200, 4, 0);
+    const seen = e.store.take().seen.get(file)!;
+    expect(seen).toEqual({ upTo: 4, end: true });
+    // The header is the same, but there is more of the picture now.
+    expect(stillHolds(seen, { at: 6, sameLength: false })).toBe(false);
+    expect(stillHolds(seen, { at: 6, sameLength: true })).toBe(true);
+  });
+
   it('counts the size as seen only when the document asks for it', () => {
     const e = engine();
     const f = e.file('0123456789');

@@ -36,6 +36,8 @@ export interface FilesPoint {
 
 const EMPTY = new Uint8Array(0);
 
+const isJpeg = (bytes: Uint8Array): boolean => bytes[0] === 0xff && bytes[1] === 0xd8;
+
 export class FileStore {
   private readonly tree = new Map<number, Uint8Array>();
   private project = new Map<number, ProjectFile>();
@@ -145,8 +147,11 @@ export class FileStore {
       bytes = f.bytes.subarray(0, f.size);
       const stop = this.stops.get(file);
       if (stop !== undefined && offset < stop) length = Math.min(length, stop - offset);
-      // Whoever read the last byte may also know that it was the last one.
-      if (f.input) this.look(file, f, offset + length, offset + length >= f.size);
+      // Whoever read the last byte may also know that it was the last one. And pdfTeX
+      // asks for the length of a JPEG file when it opens it, but copies that many bytes
+      // only when the page with the picture is done.
+      const end = offset + length >= f.size || isJpeg(bytes);
+      if (f.input) this.look(file, f, offset + length, end);
     }
     if (offset >= bytes.length) return 0;
     const n = Math.min(length, bytes.length - offset);
