@@ -41,8 +41,8 @@ export interface EngineConfig {
   allowUnverifiedAssets?: boolean;
   /**
    * URL of `icudt78l.dat` (ICU locale data). Only used by ICU engines
-   * (xelatex, bibtexu); without it, locale-specific ICU APIs return
-   * U_MISSING_RESOURCE_ERROR but basic operation still works.
+   * (xelatex, bibtexu). XeTeX only breaks lines of some languages differently
+   * without it, but bibtexu cannot sort and always ends with exit code 3.
    */
   icuDataUrl?: string;
   /** When supplied, FETCHFS uses this as the CDN base for long-tail packages. */
@@ -71,6 +71,11 @@ export interface EngineConfig {
   restorePoints?: false | { maxBytes?: number };
   /** Whether to use a Web Worker (default: true in browser, false in Node). */
   useWorker?: boolean;
+  /**
+   * Stops loading the engine; `createEngine()` then rejects. Once it is there, only
+   * the `signal` of a run matters.
+   */
+  signal?: AbortSignal;
   /** Verbosity for engine stdout/stderr piped through the wrapper. */
   verbose?: 'silent' | 'info' | 'debug';
   /**
@@ -138,6 +143,15 @@ export interface RunOptions {
   onPreview?: (preview: Preview) => void;
   /** The page somebody looks at. A preview waits until it is there. */
   previewPage?: number;
+  /** Called up to ten times a second while the engine works. The result has it all. */
+  onProgress?: (progress: Progress) => void;
+}
+
+export interface Progress {
+  /** What the engine printed since the last call. */
+  output: string;
+  /** The pages that are done. Only from an engine with restore points. */
+  pages?: number;
 }
 
 /**

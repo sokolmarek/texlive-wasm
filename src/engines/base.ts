@@ -12,6 +12,7 @@ import type {
   EngineHandle,
   EngineId,
   FileInput,
+  Progress,
   RunOptions,
   RunResult,
 } from '../core/types';
@@ -41,6 +42,8 @@ export interface RunLimits {
   timeoutMs?: number;
   /** Cancels the run — same worker-terminating semantics as `timeoutMs`. */
   signal?: AbortSignal;
+  /** See `RunOptions.onProgress`. */
+  onProgress?: (progress: Progress) => void;
 }
 
 /** Pick just the limits out of a wrapper's option bag (exactOptionalPropertyTypes). */
@@ -48,6 +51,7 @@ export function limitsOf(options: RunLimits): RunLimits {
   return {
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.onProgress !== undefined ? { onProgress: options.onProgress } : {}),
   };
 }
 
@@ -92,6 +96,7 @@ export abstract class BaseEngineWrapper {
     const timeoutMs = extra.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
     if (timeoutMs > 0) opts.timeoutMs = timeoutMs;
     if (extra.signal !== undefined) opts.signal = extra.signal;
+    if (extra.onProgress !== undefined) opts.onProgress = extra.onProgress;
     if (extra.env !== undefined) opts.env = extra.env;
     return handle.run(opts);
   }

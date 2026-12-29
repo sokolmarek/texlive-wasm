@@ -69,6 +69,10 @@ async function page(archives) {
         return [path, path.endsWith('.tex') ? text(bytes) : bytes];
       }),
     );
+  const early = new AbortController();
+  setTimeout(() => early.abort(), 30);
+  const unborn = await timed(() => create({ signal: early.signal }));
+  check('loading can be aborted', /aborted/.test(unborn.error?.message), `${unborn.ms} ms`);
   const files = await load(9);
   let last;
   for (let pass = 1; pass <= 4; pass++) {
@@ -152,9 +156,19 @@ async function page(archives) {
   check('until it is added', added.exitCode === 0, `${added.ms} ms`);
 
   const long = await load(60);
-  const first = await timed(() => tex.run({ args, files: list(long), lazyFetch: false }));
-  const early = [...long.keys()].find((path) => /ch05/.test(path));
-  long.set(early, long.get(early).replace(/(?<=[a-z] )[a-z]{4,}/, 'something'));
+  const told = [];
+  const onProgress = (p) => told.push(p);
+  const first = await timed(() =>
+    tex.run({ args, files: list(long), lazyFetch: false, onProgress }),
+  );
+  const output = told.map((p) => p.output).join('');
+  check(
+    'progress comes while it works',
+    told.length > first.ms / 300 && told.at(-1).pages > 50 && first.stdout.startsWith(output),
+    `${told.length} times, up to page ${told.at(-1)?.pages}`,
+  );
+  const fifth = [...long.keys()].find((path) => /ch05/.test(path));
+  long.set(fifth, long.get(fifth).replace(/(?<=[a-z] )[a-z]{4,}/, 'something'));
   const seen = [];
   const started = performance.now();
   const onPreview = ({ pdf, pages }) =>

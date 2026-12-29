@@ -273,6 +273,47 @@ describe('worker: run', () => {
   });
 });
 
+describe('worker: what an engine prints', () => {
+  it('is reported while it works, a few times a second', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    globalThis.__texliveFakeFactory = async (options) => {
+      const { print } = options as { print: (line: string) => void };
+      return createFakeModule({
+        callMain: (args, fs) => {
+          for (const [line, ms] of [
+            ['one', 30],
+            ['two', 80],
+            ['three', 10],
+            ['four', 100],
+          ] as const) {
+            now += ms;
+            print(line);
+          }
+          return producesPdf(args, fs);
+        },
+      });
+    };
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'pdflatex', config: { enginePath }, backendMeta: meta }, host);
+    const seen: string[] = [];
+    const run = { args: ['main.tex'], files: [{ path: 'main.tex', content: 'x' }] };
+    const result = await worker.run(run, undefined, ({ output }) => void seen.push(output));
+    expect(seen).toEqual(['one\ntwo\n', 'three\nfour\n']);
+    expect(result.stdout).toBe('one\ntwo\nthree\nfour\n');
+  });
+
+  it('names what bibtexu misses, which ends without a word', async () => {
+    installEngine({ callMain: () => 3 });
+    const { host, meta } = hostFor(tdsMap());
+    const worker = new WorkerImpl();
+    await worker.init({ engineId: 'bibtexu', config: { enginePath }, backendMeta: meta }, host);
+    const result = await worker.run({ args: ['main.aux'], files: [] });
+    expect(result.stderr).toContain('icuDataUrl');
+  });
+});
+
 describe('worker: lazy fetch for helper tools', () => {
   it("resolves a missing .bst out of bibtexu's own .blg and retries", async () => {
     let call = 0;

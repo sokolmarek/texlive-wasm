@@ -28,6 +28,7 @@ import type {
   EngineId,
   FileInput,
   Preview,
+  Progress,
   RunOptions,
   RunResult,
   VfsBackend,
@@ -79,10 +80,15 @@ export interface WorkerInitOptions {
 
 /** A function on the other side of the RPC boundary. */
 export type PreviewCallback = ((preview: Preview) => void) & Partial<Comlink.ProxyMethods>;
+export type ProgressCallback = ((progress: Progress) => void) & Partial<Comlink.ProxyMethods>;
 
 export interface WorkerApi {
   init(opts: WorkerInitOptions, host?: BackendHost & Comlink.ProxyMarked): Promise<void>;
-  run(opts: RunOptions, onPreview?: PreviewCallback): Promise<RunResult>;
+  run(
+    opts: RunOptions,
+    onPreview?: PreviewCallback,
+    onProgress?: ProgressCallback,
+  ): Promise<RunResult>;
   /** Asks the current run to stop. False when this engine cannot, or none runs. */
   cancel(): Promise<boolean>;
   /** Adds files to the TeX tree, by their path in it. */
@@ -128,6 +134,9 @@ type ModuleFactory = (
 const TEX_ENGINES: ReadonlySet<EngineId> = new Set(['pdflatex', 'xelatex', 'lualatex']);
 
 /** Minimal fontconfig config for XeTeX (see createInstance). */
+/** How often an engine without pauses reports what it prints. */
+const PROGRESS_MS = 100;
+
 const FONTS_CONF = `<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig>
@@ -216,6 +225,10 @@ class WorkerImpl implements WorkerApi {
   // module.print afterwards has no effect, so the closures must stay fixed
   // and write through mutable buffers instead.
   private output = { stdout: '', stderr: '' };
+  private progress: ProgressCallback | null = null;
+  /** How much of the output, and when. */
+  private told = 0;
+  private toldAt = 0;
   /** The one instance that all runs share, for an engine with restore points. */
   private session: Session | null = null;
   /** False once an engine turned out to have no restore points. */
@@ -324,6 +337,8 @@ class WorkerImpl implements WorkerApi {
       thisProgram: `/bin/${this.engineId}`,
       print: (line: string) => {
         this.output.stdout += line + '\n';
+        // A session reports in its pauses, where it also knows the pages.
+        if (!this.session && performance.now() - this.toldAt >= PROGRESS_MS) this.tell();
       },
       printErr: (line: string) => {
         this.output.stderr += line + '\n';
@@ -571,13 +586,30 @@ class WorkerImpl implements WorkerApi {
     );
   }
 
-  async run(opts: RunOptions, onPreview?: PreviewCallback): Promise<RunResult> {
+  /** Reports what the engine printed since the last time. */
+  private tell(pages?: number): void {
+    if (!this.progress) return;
+    this.toldAt = performance.now();
+    const output = this.output.stdout.slice(this.told);
+    this.told += output.length;
+    this.progress({ output, ...(pages !== undefined ? { pages } : {}) });
+  }
+
+  async run(
+    opts: RunOptions,
+    onPreview?: PreviewCallback,
+    onProgress?: ProgressCallback,
+  ): Promise<RunResult> {
     this.running = true;
     this.stopped = false;
+    this.progress = onProgress ?? null;
+    this.toldAt = performance.now();
     try {
       return await this.compile(opts, onPreview);
     } finally {
       onPreview?.[Comlink.releaseProxy]?.();
+      onProgress?.[Comlink.releaseProxy]?.();
+      this.progress = null;
       this.running = false;
     }
   }
@@ -658,6 +690,7 @@ class WorkerImpl implements WorkerApi {
       const argv = [...this.standardArgs(opts), ...opts.args];
 
       this.output = { stdout: '', stderr: '' };
+      this.told = 0;
       try {
         exitCode = module.callMain(argv);
       } catch (err) {
@@ -695,6 +728,11 @@ class WorkerImpl implements WorkerApi {
       const fetched = await this.fetchMissingIntoTds(missing);
       if (fetched === 0) break;
       retriesUsed++;
+    }
+
+    // It cannot sort without them, and ends without a word.
+    if (this.engineId === 'bibtexu' && exitCode === 3 && !this.icuData) {
+      stderr += 'texlive-wasm: bibtexu needs the locale data of ICU, see EngineConfig.icuDataUrl\n';
     }
 
     const result: RunResult = {
@@ -738,8 +776,10 @@ class WorkerImpl implements WorkerApi {
     const cwd = safeResolve('/project', opts.cwd ?? '/project');
     if (!cwd) throw new Error(`texlive-wasm: refusing a cwd outside /project: ${opts.cwd}`);
     this.output = session;
+    this.told = 0;
     try {
       const result = await session.run({
+        onPause: (pages) => this.tell(pages),
         args: [...this.standardArgs(opts), ...opts.args],
         files,
         cwd,

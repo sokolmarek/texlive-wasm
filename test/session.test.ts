@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { canResume, Session, type SessionOptions } from '../src/core/session';
 import { createRestoreEngine, type RestoreEngine } from './restore-engine';
 
@@ -117,6 +117,27 @@ describe('a session', () => {
       expect(await commands(files(`c${main}`, other('1')))).toBeGreaterThan(200);
       expect(await commands(files(`c${main}`, other('12')))).toBeLessThan(130);
     });
+  });
+
+  it('tells how many pages are done whenever it pauses', async () => {
+    const { session } = start();
+    const real = performance.now.bind(performance);
+    // Every look at the clock is ten milliseconds later.
+    let looks = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + 10 * looks++);
+    const seen: (number | undefined)[] = [];
+    try {
+      await session.run({
+        args: ['main.tex'],
+        files: files('x'.repeat(200)),
+        onPause: (pages) => void seen.push(pages),
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen).toEqual([...seen].sort((a, b) => a! - b!));
+    expect(seen.at(-1)).toBeGreaterThan(5);
   });
 
   it('can be cancelled, and goes on where it stopped', async () => {

@@ -79,6 +79,8 @@ export interface SessionRun {
   /** Stops an engine that has written this many bytes. */
   maxOutput?: number;
   preview?: PreviewOptions;
+  /** Called ten times a second, with the number of finished pages. */
+  onPause?: (pages?: number) => void;
 }
 
 export interface PreviewOptions {
@@ -234,6 +236,7 @@ export class Session {
     cwd = '/project',
     maxOutput = Infinity,
     preview,
+    onPause,
   }: SessionRun): Promise<SessionResult> {
     if (!this.base) throw new Error('texlive-wasm: mount() comes before run()');
     const { module: m } = this;
@@ -308,6 +311,7 @@ export class Session {
           exitCode = status;
         } else if (err === PAUSE) {
           const paused = performance.now();
+          onPause?.(m._texlive_pages?.());
           await breathe();
           this.began += performance.now() - paused;
           m.stackRestore(this.pausedAt);
